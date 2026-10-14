@@ -65,19 +65,16 @@ pub fn list_customers(
          ORDER BY c.archived ASC, c.name COLLATE NOCASE ASC"
     );
 
+    let unbilled_cents = crate::commands::invoicing::unbilled_cents_by_customer(&conn)?;
+
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params![include_archived as i64, needle], |row| {
         let customer = map(row)?;
-        let unbilled_minutes: i64 = row.get(11)?;
-        let cents = customer
-            .hourly_rate_cents
-            .map(|rate| (unbilled_minutes as f64 / 60.0 * rate as f64).round() as i64)
-            .unwrap_or(0);
         Ok(CustomerSummary {
             open_tasks: row.get(9)?,
             overdue_tasks: row.get(10)?,
-            unbilled_minutes,
-            unbilled_cents: cents,
+            unbilled_minutes: row.get(11)?,
+            unbilled_cents: unbilled_cents.get(&customer.id).copied().unwrap_or(0),
             tracked_minutes_total: row.get(12)?,
             customer,
         })

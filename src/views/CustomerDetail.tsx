@@ -116,22 +116,24 @@ export function CustomerDetail({
             <strong>{formatDuration(summary.trackedMinutesTotal)}</strong>{" "}
             <span style={{ color: "var(--text-muted)" }}>erfasst</span>
           </span>
-          <span>
-            <strong>{formatDuration(summary.unbilledMinutes)}</strong>{" "}
-            <span style={{ color: "var(--text-muted)" }}>unabgerechnet</span>
-          </span>
           {summary.hourlyRateCents != null ? (
             <>
-              <span>
+              <span title={`${formatDuration(summary.unbilledMinutes)} unabgerechnete Zeit`}>
                 <strong>{formatCents(summary.unbilledCents)}</strong>{" "}
-                <span style={{ color: "var(--text-muted)" }}>offen</span>
+                <span style={{ color: "var(--text-muted)" }}>unabgerechnet</span>
               </span>
               <span style={{ color: "var(--text-muted)" }}>
                 Satz {formatCents(summary.hourlyRateCents)}/h
               </span>
             </>
           ) : (
-            <Badge tone="warn">kein Stundensatz</Badge>
+            <>
+              <span>
+                <strong>{formatDuration(summary.unbilledMinutes)}</strong>{" "}
+                <span style={{ color: "var(--text-muted)" }}>unabgerechnet</span>
+              </span>
+              <Badge tone="warn">kein Stundensatz</Badge>
+            </>
           )}
         </div>
 

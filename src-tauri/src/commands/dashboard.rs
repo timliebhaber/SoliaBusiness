@@ -49,6 +49,7 @@ pub fn get_dashboard(state: State<'_, AppState>) -> AppResult<Dashboard> {
         ))
     })?;
 
+    let cents_by_customer = crate::commands::invoicing::unbilled_cents_by_customer(&conn)?;
     let mut unbilled_minutes = 0i64;
     let mut unbilled_cents = 0i64;
     let mut unbilled_minutes_without_rate = 0i64;
@@ -57,8 +58,8 @@ pub fn get_dashboard(state: State<'_, AppState>) -> AppResult<Dashboard> {
         let (id, name, rate, minutes) = row?;
         unbilled_minutes += minutes;
         let cents = match rate {
-            Some(rate) => {
-                let c = (minutes as f64 / 60.0 * rate as f64).round() as i64;
+            Some(_) => {
+                let c = cents_by_customer.get(&id).copied().unwrap_or(0);
                 unbilled_cents += c;
                 c
             }

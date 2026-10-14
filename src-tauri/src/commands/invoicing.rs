@@ -9,6 +9,7 @@ use chrono::Local;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use tauri::State;
 
 // ------------------------------------------------------------ Vorschau (lokal)
@@ -33,6 +34,44 @@ fn hours_of(minutes: i64) -> f64 {
     ((minutes as f64 / 60.0) * 100.0).round() / 100.0
 }
 
+/// Abgerechnete Minuten, Stunden und Nettobetrag einer Position. Vorschau,
+/// SevDesk-Entwurf und alle Übersichten rechnen hierüber, damit überall
+/// derselbe Betrag steht.
+fn position_amount(minutes: i64, increment: i64, rate_cents: i64) -> (i64, f64, i64) {
+    let billed = round_up(minutes, increment);
+    let hours = hours_of(billed);
+    let net = (hours * rate_cents as f64).round() as i64;
+    (billed, hours, net)
+}
+
+/// Unabgerechneter Nettobetrag je Kunde — so, wie ihn die nächste Rechnung
+/// ausweisen würde: je Aufgabe auf die Taktung aufgerundet, Stunden auf zwei
+/// Stellen. Kunden ohne Stundensatz fehlen in der Map.
+pub fn unbilled_cents_by_customer(conn: &Connection) -> AppResult<HashMap<i64, i64>> {
+    let increment = load_settings(conn)?.billing_increment_minutes;
+    let mut stmt = conn.prepare(
+        "SELECT e.customer_id, c.hourly_rate_cents, COALESCE(SUM(e.duration_minutes),0)
+           FROM time_entries e
+           JOIN customers c ON c.id = e.customer_id
+          WHERE e.invoiced = 0 AND e.end_time IS NOT NULL AND c.hourly_rate_cents IS NOT NULL
+          GROUP BY e.customer_id, e.task_id",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+    })?;
+    let mut out = HashMap::new();
+    for row in rows {
+        let (customer_id, rate, minutes) = row?;
+        let net = if minutes > 0 {
+            position_amount(minutes, increment, rate).2
+        } else {
+            0
+        };
+        *out.entry(customer_id).or_insert(0) += net;
+    }
+    Ok(out)
+}
+
 fn build_preview(conn: &Connection, customer_id: i64) -> AppResult<InvoicePreview> {
     let customer = crate::commands::customers::fetch(conn, customer_id)?;
     let settings = load_settings(conn)?;
@@ -55,8 +94,7 @@ fn build_preview(conn: &Connection, customer_id: i64) -> AppResult<InvoicePrevie
 
     // Gruppierung nach Aufgabe, Reihenfolge des ersten Auftretens.
     let mut order: Vec<Option<i64>> = Vec::new();
-    let mut groups: std::collections::HashMap<Option<i64>, (String, Vec<RawEntry>)> =
-        std::collections::HashMap::new();
+    let mut groups: HashMap<Option<i64>, (String, Vec<RawEntry>)> = HashMap::new();
     for row in rows {
         let entry = row?;
         let key = entry.task_id;
@@ -87,10 +125,8 @@ fn build_preview(conn: &Connection, customer_id: i64) -> AppResult<InvoicePrevie
         if minutes == 0 {
             continue;
         }
-        let billed = round_up(minutes, increment);
-        let hours = hours_of(billed);
         let unit = rate.unwrap_or(0);
-        let net = (hours * unit as f64).round() as i64;
+        let (billed, hours, net) = position_amount(minutes, increment, unit);
 
         let name = settings
             .position_name_template
@@ -691,7 +727,7 @@ pub async fn create_sevdesk_invoice(
 
 #[cfg(test)]
 mod tests {
-    use super::{hours_of, round_up};
+    use super::{hours_of, position_amount, round_up};
 
     #[test]
     fn taktung_rundet_immer_auf() {
@@ -710,6 +746,15 @@ mod tests {
         assert_eq!(hours_of(90), 1.5);
         assert_eq!(hours_of(20), 0.33);
         assert_eq!(hours_of(100), 1.67);
+    }
+
+    #[test]
+    fn betrag_beruecksichtigt_taktung() {
+        // 37 min bei 15er-Taktung → 45 min → 0,75 h × 100 € = 75 €,
+        // nicht 61,67 € wie bei reiner Minutenrechnung.
+        assert_eq!(position_amount(37, 15, 10000), (45, 0.75, 7500));
+        // Minutengenau: 20 min → 0,33 h → 33 €, wie SevDesk es rechnet.
+        assert_eq!(position_amount(20, 0, 10000), (20, 0.33, 3300));
     }
 
     /// Der lokal ausgewiesene Betrag muss dem entsprechen, was SevDesk aus
