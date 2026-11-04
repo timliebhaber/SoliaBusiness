@@ -5,7 +5,7 @@ use crate::keychain;
 use crate::models::{InvoicePosition, InvoicePreview, InvoiceRecord, InvoiceResult};
 use crate::sevdesk::{SevDesk, WEB_BASE};
 use crate::state::AppState;
-use chrono::Local;
+use chrono::{Datelike, Local, NaiveDate};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -72,7 +72,14 @@ pub fn unbilled_cents_by_customer(conn: &Connection) -> AppResult<HashMap<i64, i
     Ok(out)
 }
 
-fn build_preview(conn: &Connection, customer_id: i64) -> AppResult<InvoicePreview> {
+/// `selection` enthält die Aufgaben-IDs, die als Position auf die Rechnung
+/// sollen (`None` = Zeit ohne Aufgabe, „Sonstige Leistungen“), in der
+/// gewünschten Reihenfolge. Alles andere landet in `available`.
+fn build_preview(
+    conn: &Connection,
+    customer_id: i64,
+    selection: &[Option<i64>],
+) -> AppResult<InvoicePreview> {
     let customer = crate::commands::customers::fetch(conn, customer_id)?;
     let settings = load_settings(conn)?;
 
@@ -113,9 +120,7 @@ fn build_preview(conn: &Connection, customer_id: i64) -> AppResult<InvoicePrevie
     let increment = settings.billing_increment_minutes;
     let rate = customer.hourly_rate_cents;
 
-    let mut positions = Vec::new();
-    let mut net_total_cents = 0i64;
-    let mut total_minutes = 0i64;
+    let mut all: Vec<InvoicePosition> = Vec::new();
 
     for key in order {
         let Some((label, entries)) = groups.remove(&key) else {
@@ -133,9 +138,7 @@ fn build_preview(conn: &Connection, customer_id: i64) -> AppResult<InvoicePrevie
             .replace("{task}", &label)
             .replace("{customer}", &customer.name);
 
-        net_total_cents += net;
-        total_minutes += billed;
-        positions.push(InvoicePosition {
+        all.push(InvoicePosition {
             task_id: key,
             name: if name.trim().is_empty() { label } else { name },
             minutes,
@@ -146,6 +149,19 @@ fn build_preview(conn: &Connection, customer_id: i64) -> AppResult<InvoicePrevie
             time_entry_ids: entries.iter().map(|e| e.id).collect(),
         });
     }
+
+    let mut positions: Vec<InvoicePosition> = Vec::new();
+    for key in selection {
+        if positions.iter().any(|p| p.task_id == *key) {
+            continue;
+        }
+        if let Some(index) = all.iter().position(|p| p.task_id == *key) {
+            positions.push(all.remove(index));
+        }
+    }
+    let available = all;
+    let net_total_cents: i64 = positions.iter().map(|p| p.net_cents).sum();
+    let total_minutes: i64 = positions.iter().map(|p| p.billed_minutes).sum();
 
     // Aufgaben ohne offene Zeit erzeugen keine Position — sie werden deshalb
     // auch nicht automatisch als abgerechnet markiert.
@@ -171,7 +187,11 @@ fn build_preview(conn: &Connection, customer_id: i64) -> AppResult<InvoicePrevie
         blockers.push("Der Stundensatz ist 0 €.".to_string());
     }
     if positions.is_empty() {
-        blockers.push("Es liegt keine unabgerechnete Zeit vor.".to_string());
+        blockers.push(if available.is_empty() {
+            "Es liegt keine unabgerechnete Zeit vor.".to_string()
+        } else {
+            "Es ist keine Aufgabe als Position gewählt.".to_string()
+        });
     }
     if customer.sevdesk_contact_id.is_none() {
         blockers.push("Der Kunde ist noch keinem SevDesk-Kontakt zugeordnet.".to_string());
@@ -185,6 +205,7 @@ fn build_preview(conn: &Connection, customer_id: i64) -> AppResult<InvoicePrevie
         hourly_rate_cents: rate,
         sevdesk_contact_id: customer.sevdesk_contact_id,
         positions,
+        available,
         net_total_cents,
         total_minutes,
         tax_rate: settings.tax_rate,
@@ -196,9 +217,13 @@ fn build_preview(conn: &Connection, customer_id: i64) -> AppResult<InvoicePrevie
 }
 
 #[tauri::command]
-pub fn invoice_preview(state: State<'_, AppState>, customer_id: i64) -> AppResult<InvoicePreview> {
+pub fn invoice_preview(
+    state: State<'_, AppState>,
+    customer_id: i64,
+    selection: Vec<Option<i64>>,
+) -> AppResult<InvoicePreview> {
     let conn = state.db.lock()?;
-    build_preview(&conn, customer_id)
+    build_preview(&conn, customer_id, &selection)
 }
 
 #[tauri::command]
@@ -535,13 +560,203 @@ pub async fn sevdesk_create_contact(
     })
 }
 
+/// Empfängeradresse, wie sie im Adressfeld der Rechnung steht.
+struct Recipient {
+    address: String,
+    country_id: Option<String>,
+    /// `false`, wenn SevDesk zum Kontakt keine Postanschrift kennt.
+    complete: bool,
+}
+
+fn person_name(contact: &Value) -> Option<String> {
+    match (sv(contact, "surename"), sv(contact, "familyname")) {
+        (Some(a), Some(b)) => Some(format!("{a} {b}")),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        _ => None,
+    }
+}
+
+/// Bevorzugt eine als Rechnungsadresse kategorisierte Anschrift, sonst die
+/// erste mit Straße oder Ort.
+fn pick_address(addresses: &[Value]) -> Option<&Value> {
+    let has_content = |a: &&Value| sv(a, "street").is_some() || sv(a, "city").is_some();
+    addresses
+        .iter()
+        .filter(has_content)
+        .find(|a| {
+            a.get("category")
+                .and_then(|c| sv(c, "name"))
+                .map(|n| {
+                    let n = n.to_lowercase();
+                    n.contains("rechnung") || n.contains("invoice")
+                })
+                .unwrap_or(false)
+        })
+        .or_else(|| addresses.iter().find(has_content))
+}
+
+/// Mehrzeiliger Adressblock: Name, Straße, PLZ Ort und — nur außerhalb
+/// Deutschlands — das Land.
+fn format_recipient(contact: &Value, address: Option<&Value>, fallback_name: &str) -> Recipient {
+    let mut lines: Vec<String> = Vec::new();
+
+    let name = address
+        .and_then(|a| sv(a, "name"))
+        .or_else(|| sv(contact, "name"))
+        .or_else(|| person_name(contact))
+        .unwrap_or_else(|| fallback_name.to_string());
+    lines.push(name);
+    if let Some(a) = address {
+        for key in ["name2", "name3", "name4"] {
+            if let Some(extra) = sv(a, key) {
+                lines.push(extra);
+            }
+        }
+    }
+
+    let mut country_id = None;
+    if let Some(a) = address {
+        if let Some(street) = sv(a, "street") {
+            lines.extend(street.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from));
+        }
+        let place = [sv(a, "zip"), sv(a, "city")]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !place.is_empty() {
+            lines.push(place);
+        }
+        if let Some(country) = a.get("country") {
+            country_id = sv(country, "id");
+            // Ohne eingebettetes Land kennen wir nur die ID; 1 ist Deutschland.
+            let domestic = match sv(country, "code") {
+                Some(code) => code.eq_ignore_ascii_case("de"),
+                None => country_id.as_deref().map_or(true, |id| id == "1"),
+            };
+            if !domestic {
+                if let Some(label) = sv(country, "name") {
+                    lines.push(label);
+                }
+            }
+        }
+    }
+
+    Recipient {
+        address: lines.join("\n"),
+        country_id,
+        complete: address.is_some(),
+    }
+}
+
+async fn fetch_recipient(client: &SevDesk, contact_id: &str, fallback_name: &str) -> AppResult<Recipient> {
+    let contacts: Vec<Value> = client.get(&format!("/Contact/{contact_id}"), &[]).await?;
+    let contact = contacts.into_iter().next().unwrap_or(Value::Null);
+    let addresses: Vec<Value> = client
+        .get(
+            "/ContactAddress",
+            &[
+                ("contact[id]", contact_id),
+                ("contact[objectName]", "Contact"),
+                ("embed", "country,category"),
+                ("limit", "50"),
+            ],
+        )
+        .await?;
+    Ok(format_recipient(&contact, pick_address(&addresses), fallback_name))
+}
+
+// ------------------------------------------------------- Rechnungsnummern
+
+/// Rechnungsnummern haben die Form RE-JJMM#, # beginnt jeden Monat bei 1.
+fn number_prefix(date: NaiveDate) -> String {
+    format!("RE-{}", date.format("%y%m"))
+}
+
+fn sequence_of(number: &str, prefix: &str) -> Option<u32> {
+    let rest = number.trim().strip_prefix(prefix)?;
+    if rest.is_empty() || !rest.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    rest.parse().ok()
+}
+
+/// Nächste freie Nummer des laufenden Monats. Berücksichtigt lokal angelegte
+/// Rechnungen und alles, was in SevDesk bereits mit diesem Präfix existiert,
+/// und prüft den Kandidaten vor der Vergabe noch einmal exakt bei SevDesk.
+async fn next_invoice_number(
+    state: &State<'_, AppState>,
+    client: &SevDesk,
+    today: NaiveDate,
+) -> AppResult<String> {
+    let prefix = number_prefix(today);
+    let mut highest = 0u32;
+
+    {
+        let conn = state.db.lock()?;
+        let mut stmt =
+            conn.prepare("SELECT invoice_number FROM invoices WHERE invoice_number LIKE ?1")?;
+        let rows = stmt.query_map(params![format!("{prefix}%")], |r| r.get::<_, String>(0))?;
+        for row in rows {
+            if let Some(n) = sequence_of(&row?, &prefix) {
+                highest = highest.max(n);
+            }
+        }
+    }
+
+    // Rechnungen des Monats (mit einem Tag Puffer für Zeitzonen) aus SevDesk.
+    let first = today.with_day(1).unwrap_or(today);
+    let next_month = if first.month() == 12 {
+        NaiveDate::from_ymd_opt(first.year() + 1, 1, 1)
+    } else {
+        NaiveDate::from_ymd_opt(first.year(), first.month() + 1, 1)
+    }
+    .unwrap_or(first);
+    let ts = |d: NaiveDate| d.and_hms_opt(0, 0, 0).map(|t| t.and_utc().timestamp()).unwrap_or(0);
+    let start = (ts(first) - 86_400).to_string();
+    let end = (ts(next_month) + 86_400).to_string();
+    let existing: Vec<Value> = client
+        .get(
+            "/Invoice",
+            &[("startDate", &start), ("endDate", &end), ("limit", "1000")],
+        )
+        .await?;
+    for invoice in &existing {
+        if let Some(n) = sv(invoice, "invoiceNumber").and_then(|v| sequence_of(&v, &prefix)) {
+            highest = highest.max(n);
+        }
+    }
+
+    let mut candidate = highest + 1;
+    for _ in 0..50 {
+        let number = format!("{prefix}{candidate}");
+        let matches: Vec<Value> = client
+            .get("/Invoice", &[("invoiceNumber", &number), ("limit", "10")])
+            .await?;
+        let taken = matches
+            .iter()
+            .any(|i| sv(i, "invoiceNumber").as_deref() == Some(number.as_str()));
+        if !taken {
+            return Ok(number);
+        }
+        candidate += 1;
+    }
+    Err(AppError::SevDesk(format!(
+        "Keine freie Rechnungsnummer mit dem Präfix {prefix} gefunden."
+    )))
+}
+
 fn build_payload(
     preview: &InvoicePreview,
     settings: &AppSettings,
     meta: &Meta,
     contact_id: &str,
+    recipient: &Recipient,
+    invoice_number: &str,
+    date: NaiveDate,
 ) -> Value {
-    let today = Local::now().format("%d.%m.%Y").to_string();
+    let today = date.format("%d.%m.%Y").to_string();
 
     let mut invoice = json!({
         "objectName": "Invoice",
@@ -552,7 +767,9 @@ fn build_payload(
         "currency": "EUR",
         "invoiceDate": today,
         "deliveryDate": today,
-        "header": "Rechnung",
+        "invoiceNumber": invoice_number,
+        "header": format!("Rechnung Nr. {invoice_number}"),
+        "address": recipient.address,
         "headText": settings.invoice_head_text,
         "footText": settings.invoice_foot_text,
         "timeToPay": settings.time_to_pay_days,
@@ -564,6 +781,10 @@ fn build_payload(
         "contact": { "id": contact_id, "objectName": "Contact" },
         "contactPerson": { "id": meta.contact_person_id, "objectName": "SevUser" }
     });
+
+    if let Some(country) = &recipient.country_id {
+        invoice["addressCountry"] = json!({ "id": country, "objectName": "StaticCountry" });
+    }
 
     // Buchhaltungsversion 2.x kennt taxType nicht mehr, sondern taxRule.
     if meta.use_tax_rule {
@@ -639,7 +860,13 @@ fn mark_invoiced(
         }
         if let Some(task_id) = position.task_id {
             tx.execute(
-                "UPDATE tasks SET invoiced = 1 WHERE id = ?1",
+                // Abgerechnete Aufgaben werden archiviert — außer es läuft noch
+                // ein Timer darauf, dann bleibt sie für diesen buchbar.
+                "UPDATE tasks SET invoiced = 1,
+                        archived = CASE WHEN EXISTS (SELECT 1 FROM time_entries
+                                         WHERE task_id = ?1 AND end_time IS NULL)
+                                        THEN archived ELSE 1 END
+                  WHERE id = ?1",
                 params![task_id],
             )?;
             tx.execute(
@@ -659,10 +886,11 @@ fn mark_invoiced(
 pub async fn create_sevdesk_invoice(
     state: State<'_, AppState>,
     customer_id: i64,
+    selection: Vec<Option<i64>>,
 ) -> AppResult<InvoiceResult> {
     let (preview, settings) = {
         let conn = state.db.lock()?;
-        (build_preview(&conn, customer_id)?, load_settings(&conn)?)
+        (build_preview(&conn, customer_id, &selection)?, load_settings(&conn)?)
     };
 
     if !preview.blockers.is_empty() {
@@ -678,7 +906,10 @@ pub async fn create_sevdesk_invoice(
 
     let client = client_from_keychain()?;
     let meta = resolve_meta(&state, &client, &settings).await?;
-    let payload = build_payload(&preview, &settings, &meta, &contact_id);
+    let today = Local::now().date_naive();
+    let recipient = fetch_recipient(&client, &contact_id, &preview.customer_name).await?;
+    let number = next_invoice_number(&state, &client, today).await?;
+    let payload = build_payload(&preview, &settings, &meta, &contact_id, &recipient, &number, today);
 
     let created: Value = client.post("/Invoice/Factory/saveInvoice", &payload).await?;
     let invoice = created.get("invoice").unwrap_or(&created);
@@ -690,7 +921,7 @@ pub async fn create_sevdesk_invoice(
                 .into(),
         )
     })?;
-    let invoice_number = sv(invoice, "invoiceNumber");
+    let invoice_number = sv(invoice, "invoiceNumber").or(Some(number));
 
     // Ab hier existiert die Rechnung bereits bei SevDesk. Scheitert das lokale
     // Markieren, darf das nicht als „nichts passiert“ durchgehen.
@@ -722,12 +953,62 @@ pub async fn create_sevdesk_invoice(
         positions: preview.positions.len(),
         marked_time_entries,
         marked_tasks,
+        warnings: if recipient.complete {
+            Vec::new()
+        } else {
+            vec![format!(
+                "Zum SevDesk-Kontakt ist keine Anschrift hinterlegt — im Entwurf steht nur der \
+                 Name „{}“. Bitte die Adresse in SevDesk ergänzen.",
+                recipient.address
+            )]
+        },
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{hours_of, position_amount, round_up};
+    use super::{
+        format_recipient, hours_of, number_prefix, pick_address, position_amount, round_up,
+        sequence_of,
+    };
+    use chrono::NaiveDate;
+    use serde_json::json;
+
+    #[test]
+    fn rechnungsnummer_folgt_dem_monatsschema() {
+        let nov = NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+        assert_eq!(number_prefix(nov), "RE-2611");
+        assert_eq!(sequence_of("RE-26111", "RE-2611"), Some(1));
+        assert_eq!(sequence_of("RE-261112", "RE-2611"), Some(12));
+        assert_eq!(sequence_of("RE-2611", "RE-2611"), None);
+        assert_eq!(sequence_of("RE-2611-3", "RE-2611"), None);
+        assert_eq!(sequence_of("RE-1001", "RE-2611"), None);
+    }
+
+    #[test]
+    fn adresse_wird_mehrzeilig_aufgebaut() {
+        let contact = json!({ "id": "5", "name": "Muster GmbH" });
+        let addresses = vec![
+            json!({ "street": "Lagerweg 1", "zip": "10115", "city": "Berlin",
+                    "category": { "id": 47, "name": "Arbeit" },
+                    "country": { "id": "1", "code": "de", "name": "Deutschland" } }),
+            json!({ "street": "Hauptstr. 3", "zip": "80331", "city": "München",
+                    "category": { "id": 49, "name": "Rechnungsadresse" },
+                    "country": { "id": "1", "code": "de", "name": "Deutschland" } }),
+        ];
+        let r = format_recipient(&contact, pick_address(&addresses), "Fallback");
+        assert_eq!(r.address, "Muster GmbH\nHauptstr. 3\n80331 München");
+        assert!(r.complete);
+
+        let abroad = json!({ "street": "Ring 2", "zip": "1010", "city": "Wien",
+                             "country": { "id": "2", "code": "at", "name": "Österreich" } });
+        let r = format_recipient(&json!({ "surename": "Eva", "familyname": "Berg" }), Some(&abroad), "X");
+        assert_eq!(r.address, "Eva Berg\nRing 2\n1010 Wien\nÖsterreich");
+
+        let r = format_recipient(&contact, pick_address(&[]), "Fallback");
+        assert_eq!(r.address, "Muster GmbH");
+        assert!(!r.complete);
+    }
 
     #[test]
     fn taktung_rundet_immer_auf() {

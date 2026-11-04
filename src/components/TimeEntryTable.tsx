@@ -62,7 +62,8 @@ export function TimeEntryFormDialog({
     api
       .listTasks(customerId)
       .then((list) => {
-        if (!cancelled) setTasks(list);
+        if (!cancelled)
+          setTasks(list.filter((t) => !t.archived || t.id === entry?.taskId));
       })
       .catch((error) => toast.error(error, "Aufgaben konnten nicht geladen werden"));
     return () => {

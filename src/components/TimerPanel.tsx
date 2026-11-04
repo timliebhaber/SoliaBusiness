@@ -46,7 +46,9 @@ export function StartTimerDialog({
     api
       .listTasks(customerId)
       .then((list) => {
-        if (!cancelled) setTasks(list.filter((t) => t.status !== "done" || t.id === presetTaskId));
+        if (!cancelled) setTasks(
+            list.filter((t) => !t.archived && (t.status !== "done" || t.id === presetTaskId)),
+          );
       })
       .catch((error) => toast.error(error, "Aufgaben konnten nicht geladen werden"));
     return () => {
@@ -235,7 +237,9 @@ function EditRunningDialog({ onClose }: { onClose: () => void }) {
     if (!runningTimer) return;
     api
       .listTasks(runningTimer.customerId)
-      .then((list) => setTasks(list.filter((t) => t.status !== "done" || t.id === taskId)))
+      .then((list) => setTasks(
+          list.filter((t) => t.id === taskId || (!t.archived && t.status !== "done")),
+        ))
       .catch((error) => toast.error(error, "Aufgaben konnten nicht geladen werden"));
     // Nur beim Öffnen laden — die Auswahl soll währenddessen nicht springen.
     // eslint-disable-next-line react-hooks/exhaustive-deps

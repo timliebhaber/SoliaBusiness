@@ -123,6 +123,7 @@ pub fn run() {
             commands::tasks::update_task,
             commands::tasks::set_task_status,
             commands::tasks::set_task_invoiced,
+            commands::tasks::set_task_archived,
             commands::tasks::delete_task,
             commands::time::get_running_timer,
             commands::time::start_timer,

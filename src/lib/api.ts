@@ -87,6 +87,8 @@ export const api = {
     call<Task>("set_task_status", { id, status }),
   setTaskInvoiced: (id: number, invoiced: boolean) =>
     call<Task>("set_task_invoiced", { id, invoiced }),
+  setTaskArchived: (id: number, archived: boolean) =>
+    call<Task>("set_task_archived", { id, archived }),
   deleteTask: (id: number) => call<void>("delete_task", { id }),
 
   // ------------------------------------------------------------- Zeit
@@ -128,9 +130,9 @@ export const api = {
     call<void>("sevdesk_unlink_customer", { customerId }),
   sevdeskCreateContact: (customerId: number) =>
     call<SevdeskContact>("sevdesk_create_contact", { customerId }),
-  invoicePreview: (customerId: number) =>
-    call<InvoicePreview>("invoice_preview", { customerId }),
-  createInvoice: (customerId: number) =>
-    call<InvoiceResult>("create_sevdesk_invoice", { customerId }),
+  invoicePreview: (customerId: number, selection: (number | null)[]) =>
+    call<InvoicePreview>("invoice_preview", { customerId, selection }),
+  createInvoice: (customerId: number, selection: (number | null)[]) =>
+    call<InvoiceResult>("create_sevdesk_invoice", { customerId, selection }),
   listInvoices: () => call<InvoiceRecord[]>("list_invoices"),
 };

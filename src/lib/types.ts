@@ -37,6 +37,7 @@ export interface Task {
   deadline: string | null;
   status: TaskStatus;
   invoiced: boolean;
+  archived: boolean;
   createdAt: string;
   completedAt: string | null;
   trackedMinutes: number;
@@ -140,7 +141,6 @@ export interface InvoicePosition {
   hours: number;
   unitPriceCents: number;
   netCents: number;
-  timeEntryIds: number[];
 }
 
 export interface InvoicePreview {
@@ -149,6 +149,7 @@ export interface InvoicePreview {
   hourlyRateCents: number | null;
   sevdeskContactId: string | null;
   positions: InvoicePosition[];
+  available: InvoicePosition[];
   netTotalCents: number;
   totalMinutes: number;
   taxRate: number;
@@ -166,6 +167,7 @@ export interface InvoiceResult {
   markedTimeEntries: number;
   markedTasks: number;
   sevdeskUrl: string;
+  warnings: string[];
 }
 
 export interface InvoiceRecord {

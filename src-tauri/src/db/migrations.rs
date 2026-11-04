@@ -81,6 +81,17 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (invoice_id, kind, ref_id)
     );
     "#,
+    // 2 — Aufgaben archivieren (nach der Abrechnung nicht mehr buchbar)
+    r#"
+    ALTER TABLE tasks ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0,1));
+    "#,
+    // 3 — Bereits abgerechnete Aufgaben nachträglich archivieren
+    r#"
+    UPDATE tasks SET archived = 1
+     WHERE invoiced = 1 AND archived = 0
+       AND NOT EXISTS (SELECT 1 FROM time_entries e
+                        WHERE e.task_id = tasks.id AND e.end_time IS NULL);
+    "#,
 ];
 
 pub fn run(conn: &mut Connection) -> AppResult<()> {

@@ -48,9 +48,9 @@ pub fn list_customers(
     let sql = format!(
         "SELECT {COLS},
             (SELECT COUNT(*) FROM tasks t
-              WHERE t.customer_id = c.id AND t.status <> 'done') AS open_tasks,
+              WHERE t.customer_id = c.id AND t.status <> 'done' AND t.archived = 0) AS open_tasks,
             (SELECT COUNT(*) FROM tasks t
-              WHERE t.customer_id = c.id AND t.status <> 'done'
+              WHERE t.customer_id = c.id AND t.status <> 'done' AND t.archived = 0
                 AND t.deadline IS NOT NULL AND t.deadline < date('now','localtime')) AS overdue,
             (SELECT COALESCE(SUM(duration_minutes),0) FROM time_entries e
               WHERE e.customer_id = c.id AND e.end_time IS NOT NULL AND e.invoiced = 0) AS unbilled,

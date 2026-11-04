@@ -11,9 +11,10 @@ import {
   EmptyState,
   Modal,
   Notice,
+  Select,
   TextInput,
 } from "./ui";
-import { IconLink, IconReceipt, IconSearch } from "./icons";
+import { IconLink, IconPlus, IconReceipt, IconSearch, IconX } from "./icons";
 
 function LinkContactDialog({
   customer,
@@ -162,6 +163,11 @@ function ResultDialog({ result, onClose }: { result: InvoiceResult; onClose: () 
           Der Entwurf {result.invoiceNumber ? `${result.invoiceNumber} ` : ""}liegt in SevDesk
           bereit. Es wurde nichts versendet — Prüfung und Versand bleiben bei dir.
         </Notice>
+        {result.warnings.map((warning) => (
+          <Notice key={warning} tone="warn">
+            {warning}
+          </Notice>
+        ))}
         <div className="stat-grid">
           <div className="stat">
             <div className="label">Netto</div>
@@ -204,15 +210,24 @@ export function InvoicePanel({
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<InvoiceResult | null>(null);
   const [hasToken, setHasToken] = useState<boolean | null>(null);
+  // Aufgaben-IDs der gewählten Positionen; null = Zeit ohne Aufgabe.
+  const [selection, setSelection] = useState<(number | null)[]>([]);
+  const [pick, setPick] = useState("");
+
+  useEffect(() => {
+    setSelection([]);
+    setPick("");
+    setPreview(null);
+  }, [customer.id]);
 
   const load = useCallback(() => {
     setLoading(true);
     api
-      .invoicePreview(customer.id)
+      .invoicePreview(customer.id, selection)
       .then(setPreview)
       .catch((error) => toast.error(error, "Vorschau konnte nicht erstellt werden"))
       .finally(() => setLoading(false));
-  }, [customer.id, toast]);
+  }, [customer.id, selection, toast]);
 
   useEffect(load, [load, version]);
 
@@ -226,8 +241,9 @@ export function InvoicePanel({
   async function create() {
     setBusy(true);
     try {
-      const created = await api.createInvoice(customer.id);
+      const created = await api.createInvoice(customer.id, selection);
       setResult(created);
+      setSelection([]);
       setConfirming(false);
       onChanged();
       load();
@@ -236,6 +252,13 @@ export function InvoicePanel({
     } finally {
       setBusy(false);
     }
+  }
+
+  function addPick() {
+    if (pick === "") return;
+    const id = pick === "other" ? null : Number(pick);
+    setSelection((current) => (current.includes(id) ? current : [...current, id]));
+    setPick("");
   }
 
   if (loading && !preview) {
@@ -308,9 +331,47 @@ export function InvoicePanel({
         </Notice>
       ) : null}
 
+      <div className="card">
+        <div className="card-title">Aufgabe als Position hinzufügen</div>
+        {preview.available.length === 0 ? (
+          <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
+            {preview.positions.length === 0
+              ? "Keine Aufgabe mit unabgerechneter Zeit vorhanden."
+              : "Alle Aufgaben mit unabgerechneter Zeit sind bereits als Position gewählt."}
+          </div>
+        ) : (
+          <div className="row">
+            <Select
+              value={pick}
+              onChange={(e) => setPick(e.currentTarget.value)}
+              style={{ flex: 1, minWidth: 0 }}
+            >
+              <option value="">Aufgabe wählen …</option>
+              {preview.available.map((position) => (
+                <option key={position.taskId ?? "other"} value={position.taskId ?? "other"}>
+                  {position.name} · {position.hours.toLocaleString("de-DE", { minimumFractionDigits: 2 })} h ·{" "}
+                  {formatCents(position.netCents)}
+                </option>
+              ))}
+            </Select>
+            <Button disabled={pick === ""} onClick={addPick}>
+              <IconPlus /> Hinzufügen
+            </Button>
+            <Button
+              title="Alle verbleibenden Aufgaben hinzufügen"
+              onClick={() =>
+                setSelection((current) => [...current, ...preview.available.map((p) => p.taskId)])
+              }
+            >
+              Alle
+            </Button>
+          </div>
+        )}
+      </div>
+
       {preview.positions.length === 0 ? (
-        <EmptyState icon={<IconReceipt />} title="Nichts abzurechnen">
-          Sobald unabgerechnete Zeit vorliegt, entsteht hier die Rechnungsvorschau.
+        <EmptyState icon={<IconReceipt />} title="Keine Positionen">
+          Wähle oben eine Aufgabe, um sie als Rechnungsposition aufzunehmen.
         </EmptyState>
       ) : (
         <>
@@ -322,11 +383,12 @@ export function InvoicePanel({
                   <th className="numeric" style={{ width: 116 }}>Stunden</th>
                   <th className="numeric" style={{ width: 96 }}>Satz</th>
                   <th className="numeric" style={{ width: 104 }}>Netto</th>
+                  <th style={{ width: 40 }} />
                 </tr>
               </thead>
               <tbody>
-                {preview.positions.map((position, index) => (
-                  <tr key={position.taskId ?? `other-${index}`}>
+                {preview.positions.map((position) => (
+                  <tr key={position.taskId ?? "other"}>
                     <td>
                       <div style={{ fontWeight: 550 }}>{position.name}</div>
                     </td>
@@ -347,6 +409,16 @@ export function InvoicePanel({
                     <td className="numeric">{formatCents(position.unitPriceCents)}</td>
                     <td className="numeric" style={{ fontWeight: 550 }}>
                       {formatCents(position.netCents)}
+                    </td>
+                    <td>
+                      <Button
+                        title="Position entfernen"
+                        onClick={() =>
+                          setSelection((current) => current.filter((id) => id !== position.taskId))
+                        }
+                      >
+                        <IconX />
+                      </Button>
                     </td>
                   </tr>
                 ))}
@@ -434,9 +506,9 @@ export function InvoicePanel({
               festgeschrieben.
             </Notice>
             <div style={{ fontSize: 13, lineHeight: 1.55 }}>
-              Danach werden {preview.positions.reduce((sum, p) => sum + p.timeEntryIds.length, 0)}{" "}
-              Zeiteinträge und {preview.positions.filter((p) => p.taskId != null).length} Aufgaben
-              lokal als abgerechnet markiert. Schlägt das Anlegen fehl, bleibt alles unverändert.
+              Danach werden die {preview.positions.length} gewählten Positionen samt ihrer erfassten
+              Zeit lokal als abgerechnet markiert. Schlägt das Anlegen fehl, bleibt alles
+              unverändert.
             </div>
             {settings ? (
               <div style={{ fontSize: 12, color: "var(--text-muted)" }}>

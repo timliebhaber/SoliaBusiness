@@ -10,7 +10,8 @@ const SELECT: &str = "SELECT t.id, t.customer_id, t.title, t.description, t.esti
         (SELECT COALESCE(SUM(e.duration_minutes),0) FROM time_entries e
           WHERE e.task_id = t.id AND e.end_time IS NOT NULL) AS tracked,
         (SELECT COALESCE(SUM(e.duration_minutes),0) FROM time_entries e
-          WHERE e.task_id = t.id AND e.end_time IS NOT NULL AND e.invoiced = 0) AS unbilled
+          WHERE e.task_id = t.id AND e.end_time IS NOT NULL AND e.invoiced = 0) AS unbilled,
+        t.archived
    FROM tasks t";
 
 fn map(row: &Row) -> rusqlite::Result<Task> {
@@ -28,6 +29,7 @@ fn map(row: &Row) -> rusqlite::Result<Task> {
         completed_at: row.get(9)?,
         tracked_minutes: row.get(10)?,
         unbilled_minutes: row.get(11)?,
+        archived: row.get::<_, i64>(12)? != 0,
     })
 }
 
@@ -56,7 +58,7 @@ pub fn list_tasks(state: State<'_, AppState>, customer_id: i64) -> AppResult<Vec
     let conn = state.db.lock()?;
     let mut stmt = conn.prepare(&format!(
         "{SELECT} WHERE t.customer_id = ?1
-         ORDER BY CASE t.status WHEN 'in_progress' THEN 0 WHEN 'open' THEN 1 ELSE 2 END,
+         ORDER BY t.archived ASC, CASE t.status WHEN 'in_progress' THEN 0 WHEN 'open' THEN 1 ELSE 2 END,
                   t.deadline IS NULL, t.deadline ASC, t.created_at DESC"
     ))?;
     let rows = stmt.query_map(params![customer_id], map)?;
@@ -155,17 +157,73 @@ pub fn set_task_status(
 }
 
 /// Bewusst unabhängig vom Status — eine offene Aufgabe kann bereits
-/// abgerechnet sein und umgekehrt.
+/// abgerechnet sein und umgekehrt. Die abgeschlossenen Zeiteinträge der
+/// Aufgabe ziehen mit, weil alle Unabgerechnet-Summen auf den Einträgen
+/// beruhen: sonst gälte die Aufgabe als abgerechnet, ihre Zeit aber nicht.
 #[tauri::command]
 pub fn set_task_invoiced(
     state: State<'_, AppState>,
     id: i64,
     invoiced: bool,
 ) -> AppResult<Task> {
-    let conn = state.db.lock()?;
-    let changed = conn.execute(
+    let mut conn = state.db.lock()?;
+    let tx = conn.transaction()?;
+    let changed = tx.execute(
         "UPDATE tasks SET invoiced = ?2 WHERE id = ?1",
         params![id, invoiced as i64],
+    )?;
+    if changed == 0 {
+        return Err(AppError::NotFound(
+            "Diese Aufgabe existiert nicht (mehr)".into(),
+        ));
+    }
+    tx.execute(
+        "UPDATE time_entries SET invoiced = ?2
+          WHERE task_id = ?1 AND end_time IS NOT NULL",
+        params![id, invoiced as i64],
+    )?;
+    if invoiced {
+        // Abgerechnet → automatisch ins Archiv, wie nach einem Rechnungslauf.
+        // Läuft noch ein Timer darauf, bleibt sie für diesen buchbar.
+        tx.execute(
+            "UPDATE tasks SET archived = 1
+              WHERE id = ?1
+                AND NOT EXISTS (SELECT 1 FROM time_entries
+                                 WHERE task_id = ?1 AND end_time IS NULL)",
+            params![id],
+        )?;
+    } else {
+        // Wieder offen abzurechnen → auch wieder buchbar.
+        tx.execute("UPDATE tasks SET archived = 0 WHERE id = ?1", params![id])?;
+    }
+    tx.commit()?;
+    fetch(&conn, id)
+}
+
+/// Archivierte Aufgaben verschwinden aus den Aufgabenlisten, der Abrechnung
+/// und allen Auswahlen für neue Zeit. Erfasste Zeiten bleiben unverändert.
+#[tauri::command]
+pub fn set_task_archived(
+    state: State<'_, AppState>,
+    id: i64,
+    archived: bool,
+) -> AppResult<Task> {
+    let conn = state.db.lock()?;
+    if archived {
+        let running: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM time_entries WHERE task_id = ?1 AND end_time IS NULL",
+            params![id],
+            |r| r.get(0),
+        )?;
+        if running > 0 {
+            return Err(AppError::Conflict(
+                "Auf diese Aufgabe läuft gerade ein Timer. Bitte erst stoppen.".into(),
+            ));
+        }
+    }
+    let changed = conn.execute(
+        "UPDATE tasks SET archived = ?2 WHERE id = ?1",
+        params![id, archived as i64],
     )?;
     if changed == 0 {
         return Err(AppError::NotFound(

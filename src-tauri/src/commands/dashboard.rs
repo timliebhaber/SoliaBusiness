@@ -79,7 +79,7 @@ pub fn get_dashboard(state: State<'_, AppState>) -> AppResult<Dashboard> {
 
     let open_tasks: i64 = conn.query_row(
         "SELECT COUNT(*) FROM tasks t JOIN customers c ON c.id = t.customer_id
-          WHERE t.status <> 'done' AND c.archived = 0",
+          WHERE t.status <> 'done' AND t.archived = 0 AND c.archived = 0",
         [],
         |r| r.get(0),
     )?;
@@ -91,7 +91,7 @@ pub fn get_dashboard(state: State<'_, AppState>) -> AppResult<Dashboard> {
     let mut stmt = conn.prepare(
         "SELECT t.id, t.customer_id, c.name, t.title, t.deadline
            FROM tasks t JOIN customers c ON c.id = t.customer_id
-          WHERE t.status <> 'done' AND c.archived = 0
+          WHERE t.status <> 'done' AND t.archived = 0 AND c.archived = 0
             AND t.deadline IS NOT NULL AND t.deadline < ?1
           ORDER BY t.deadline ASC LIMIT 50",
     )?;

@@ -109,6 +109,23 @@ fn task_belongs_to(conn: &Connection, task_id: Option<i64>, customer_id: i64) ->
     }
 }
 
+/// Neue Zeit darf nicht auf archivierte (also abgerechnete) Aufgaben laufen.
+fn task_not_archived(conn: &Connection, task_id: Option<i64>) -> AppResult<()> {
+    let Some(task_id) = task_id else {
+        return Ok(());
+    };
+    let archived: Option<i64> = conn
+        .query_row("SELECT archived FROM tasks WHERE id = ?1", params![task_id], |r| r.get(0))
+        .optional()?;
+    if archived == Some(1) {
+        return Err(AppError::Validation(
+            "Die Aufgabe ist archiviert. Stelle sie im Archiv wieder her, um Zeit zu erfassen."
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
 fn notify_timer_change(app: &AppHandle) {
     // Tray und alle Fenster hängen an demselben Ereignis.
     let _ = app.emit("timer-changed", ());
@@ -155,6 +172,7 @@ pub fn start_timer(
             _ => {}
         }
         task_belongs_to(&conn, task_id, customer_id)?;
+        task_not_archived(&conn, task_id)?;
 
         let now = now_utc();
         conn.execute(
@@ -222,6 +240,9 @@ pub fn update_running_timer(
         let current =
             running(&conn)?.ok_or_else(|| AppError::Conflict("Es läuft gerade kein Timer".into()))?;
         task_belongs_to(&conn, task_id, current.customer_id)?;
+        if task_id != current.task_id {
+            task_not_archived(&conn, task_id)?;
+        }
 
         let start = match start_time {
             Some(raw) => {
@@ -264,6 +285,7 @@ pub fn create_time_entry(
 
     let conn = state.db.lock()?;
     task_belongs_to(&conn, input.task_id, input.customer_id)?;
+    task_not_archived(&conn, input.task_id)?;
     conn.execute(
         "INSERT INTO time_entries
             (customer_id, task_id, start_time, end_time, duration_minutes, note, created_at)
@@ -304,6 +326,9 @@ pub fn update_time_entry(
         ));
     }
     task_belongs_to(&conn, input.task_id, input.customer_id)?;
+    if input.task_id != existing.task_id {
+        task_not_archived(&conn, input.task_id)?;
+    }
 
     conn.execute(
         "UPDATE time_entries
@@ -338,6 +363,14 @@ pub fn set_time_entry_invoiced(
         return Err(AppError::NotFound(
             "Dieser Zeiteintrag existiert nicht (mehr)".into(),
         ));
+    }
+    if !invoiced {
+        // Wieder offene Zeit gehört zu einer Aufgabe, die abrechenbar sein muss.
+        conn.execute(
+            "UPDATE tasks SET archived = 0
+              WHERE id = (SELECT task_id FROM time_entries WHERE id = ?1)",
+            params![id],
+        )?;
     }
     fetch(&conn, id)
 }

@@ -23,7 +23,15 @@ import {
   TextArea,
   TextInput,
 } from "./ui";
-import { IconCheck, IconPencil, IconPlay, IconPlus, IconTrash, IconInbox } from "./icons";
+import {
+  IconArchive,
+  IconCheck,
+  IconPencil,
+  IconPlay,
+  IconPlus,
+  IconTrash,
+  IconInbox,
+} from "./icons";
 import { StartTimerDialog } from "./TimerPanel";
 
 type Sort = "deadline" | "status" | "invoiced" | "created";
@@ -190,7 +198,7 @@ export function TaskList({ customerId }: { customerId: number }) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
   const [reload, setReload] = useState(0);
-  const [filter, setFilter] = useState<"open" | "all" | "unbilled">("open");
+  const [filter, setFilter] = useState<"open" | "all" | "unbilled" | "archived">("open");
   const [sort, setSort] = useState<Sort>("deadline");
   const [editing, setEditing] = useState<Task | null>(null);
   const [creating, setCreating] = useState(false);
@@ -221,12 +229,15 @@ export function TaskList({ customerId }: { customerId: number }) {
   };
 
   const visible = useMemo(() => {
+    const active = tasks.filter((t) => !t.archived);
     const base =
-      filter === "all"
-        ? tasks
-        : filter === "unbilled"
-          ? tasks.filter((t) => !t.invoiced)
-          : tasks.filter((t) => t.status !== "done");
+      filter === "archived"
+        ? tasks.filter((t) => t.archived)
+        : filter === "all"
+          ? active
+          : filter === "unbilled"
+            ? active.filter((t) => !t.invoiced)
+            : active.filter((t) => t.status !== "done");
     return [...base].sort(COMPARATORS[sort]);
   }, [tasks, filter, sort]);
 
@@ -250,8 +261,19 @@ export function TaskList({ customerId }: { customerId: number }) {
     try {
       const updated = await api.setTaskInvoiced(task.id, invoiced);
       setTasks((current) => current.map((t) => (t.id === task.id ? updated : t)));
+      refresh();
     } catch (error) {
       toast.error(error, "Abrechnungsstatus konnte nicht geändert werden");
+    }
+  }
+
+  async function toggleArchived(task: Task) {
+    try {
+      const updated = await api.setTaskArchived(task.id, !task.archived);
+      setTasks((current) => current.map((t) => (t.id === task.id ? updated : t)));
+      refresh();
+    } catch (error) {
+      toast.error(error, "Archivieren nicht möglich");
     }
   }
 
@@ -279,6 +301,9 @@ export function TaskList({ customerId }: { customerId: number }) {
           <button aria-pressed={filter === "all"} onClick={() => setFilter("all")}>
             Alle
           </button>
+          <button aria-pressed={filter === "archived"} onClick={() => setFilter("archived")}>
+            Archiv
+          </button>
         </div>
         <span className="spacer" />
         <Select
@@ -303,7 +328,11 @@ export function TaskList({ customerId }: { customerId: number }) {
         </div>
       ) : visible.length === 0 ? (
         <EmptyState icon={<IconInbox />} title="Keine Aufgaben in dieser Ansicht">
-          {filter === "open" ? "Alles erledigt." : "Leg eine Aufgabe an."}
+          {filter === "open"
+            ? "Alles erledigt."
+            : filter === "archived"
+              ? "Abgerechnete Aufgaben landen nach der Rechnung automatisch hier."
+              : "Leg eine Aufgabe an."}
         </EmptyState>
       ) : (
         <div className="list">
@@ -361,7 +390,7 @@ export function TaskList({ customerId }: { customerId: number }) {
                   onChange={(value) => void toggleInvoiced(task, value)}
                 />
                 <div className="task-actions">
-                  {!runningTimer ? (
+                  {!runningTimer && !task.archived ? (
                     <Button
                       variant="ghost"
                       className="btn-icon"
@@ -371,6 +400,14 @@ export function TaskList({ customerId }: { customerId: number }) {
                       <IconPlay />
                     </Button>
                   ) : null}
+                  <Button
+                    variant="ghost"
+                    className="btn-icon"
+                    title={task.archived ? "Aus dem Archiv holen" : "Archivieren"}
+                    onClick={() => void toggleArchived(task)}
+                  >
+                    <IconArchive />
+                  </Button>
                   <Button
                     variant="ghost"
                     className="btn-icon"

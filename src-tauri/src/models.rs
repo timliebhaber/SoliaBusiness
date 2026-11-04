@@ -80,6 +80,8 @@ pub struct Task {
     pub deadline: Option<String>,
     pub status: TaskStatus,
     pub invoiced: bool,
+    /// Archiviert: nicht mehr abrechenbar und nicht mehr für neue Zeit wählbar.
+    pub archived: bool,
     pub created_at: String,
     pub completed_at: Option<String>,
     /// Bereits auf diese Aufgabe gebuchte Zeit (abgeschlossene Einträge).
@@ -220,6 +222,9 @@ pub struct InvoicePosition {
     pub hours: f64,
     pub unit_price_cents: i64,
     pub net_cents: i64,
+    /// Nur intern: welche Zeiteinträge nach dem Anlegen als abgerechnet
+    /// gelten. Die Rechnung selbst zeigt nur die Aufgabe, nie Einzelzeiten.
+    #[serde(skip)]
     pub time_entry_ids: Vec<i64>,
 }
 
@@ -230,7 +235,10 @@ pub struct InvoicePreview {
     pub customer_name: String,
     pub hourly_rate_cents: Option<i64>,
     pub sevdesk_contact_id: Option<String>,
+    /// Die gewählten Positionen — nur sie landen auf der Rechnung.
     pub positions: Vec<InvoicePosition>,
+    /// Noch nicht gewählte Aufgaben mit unabgerechneter Zeit.
+    pub available: Vec<InvoicePosition>,
     pub net_total_cents: i64,
     pub total_minutes: i64,
     pub tax_rate: f64,
@@ -252,6 +260,8 @@ pub struct InvoiceResult {
     pub marked_time_entries: usize,
     pub marked_tasks: usize,
     pub sevdesk_url: String,
+    /// Hinweise, die der Nutzer im Entwurf prüfen sollte (z. B. fehlende Adresse).
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
