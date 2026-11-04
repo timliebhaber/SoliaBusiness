@@ -119,8 +119,10 @@ export function InvoicesView({ onNavigate }: { onNavigate: (route: Route) => voi
                             <Button
                               variant="ghost"
                               onClick={() =>
-                                void openUrl(
+                                openUrl(
                                   `https://my.sevdesk.de/fi/edit/type/RE/id/${record.sevdeskInvoiceId}`,
+                                ).catch((error) =>
+                                  toast.error(error, "SevDesk konnte nicht geöffnet werden"),
                                 )
                               }
                             >

@@ -144,6 +144,7 @@ function LinkContactDialog({
 }
 
 function ResultDialog({ result, onClose }: { result: InvoiceResult; onClose: () => void }) {
+  const toast = useToast();
   return (
     <Modal
       title="Rechnungsentwurf angelegt"
@@ -152,7 +153,11 @@ function ResultDialog({ result, onClose }: { result: InvoiceResult; onClose: () 
         <>
           <div className="spacer" />
           <Button onClick={onClose}>Schließen</Button>
-          <Button variant="primary" onClick={() => void openUrl(result.sevdeskUrl)}>
+          <Button variant="primary" onClick={() =>
+              openUrl(result.sevdeskUrl).catch((error) =>
+                toast.error(error, "SevDesk konnte nicht geöffnet werden"),
+              )
+            }>
             In SevDesk öffnen
           </Button>
         </>
