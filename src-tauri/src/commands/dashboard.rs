@@ -1,5 +1,5 @@
 use crate::error::AppResult;
-use crate::models::{CustomerBucket, Dashboard, DayBucket, OverdueTask};
+use crate::models::{CustomerBucket, Dashboard, DayBucket, MonthBucket, OverdueTask};
 use crate::state::AppState;
 use chrono::{Datelike, Duration, Local, NaiveDate};
 use rusqlite::{params, Connection};
@@ -147,6 +147,8 @@ pub fn get_dashboard(state: State<'_, AppState>) -> AppResult<Dashboard> {
         })
         .collect();
 
+    let last_12_months = month_buckets(&conn, None, today)?;
+
     Ok(Dashboard {
         today_minutes,
         week_minutes,
@@ -157,7 +159,61 @@ pub fn get_dashboard(state: State<'_, AppState>) -> AppResult<Dashboard> {
         open_tasks,
         overdue,
         last_14_days,
+        last_12_months,
         by_customer_unbilled,
         active_customers,
     })
+}
+
+/// Netto-Rechnungssummen der letzten zwölf Monate, lückenlos — wahlweise für
+/// alle Kunden oder nur für einen.
+fn month_buckets(
+    conn: &Connection,
+    customer_id: Option<i64>,
+    today: NaiveDate,
+) -> AppResult<Vec<MonthBucket>> {
+    let months: Vec<String> = (0..12)
+        .rev()
+        .map(|back| {
+            let index = today.year() * 12 + today.month0() as i32 - back;
+            format!("{:04}-{:02}", index.div_euclid(12), index.rem_euclid(12) + 1)
+        })
+        .collect();
+    let mut stmt = conn.prepare(
+        "SELECT strftime('%Y-%m', created_at, 'localtime') AS m,
+                COALESCE(SUM(net_total_cents),0), COUNT(*)
+           FROM invoices
+          WHERE strftime('%Y-%m', created_at, 'localtime') >= ?1
+            AND (?2 IS NULL OR customer_id = ?2)
+          GROUP BY m",
+    )?;
+    let mut found: HashMap<String, (i64, i64)> = HashMap::new();
+    let rows = stmt.query_map(params![months[0], customer_id], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+    })?;
+    for row in rows {
+        let (m, cents, count) = row?;
+        found.insert(m, (cents, count));
+    }
+
+    Ok(months
+        .into_iter()
+        .map(|month| {
+            let (cents, invoices) = found.get(&month).copied().unwrap_or((0, 0));
+            MonthBucket {
+                month,
+                cents,
+                invoices,
+            }
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub fn get_customer_revenue(
+    state: State<'_, AppState>,
+    customer_id: i64,
+) -> AppResult<Vec<MonthBucket>> {
+    let conn = state.db.lock()?;
+    month_buckets(&conn, Some(customer_id), Local::now().date_naive())
 }

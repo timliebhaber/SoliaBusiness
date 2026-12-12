@@ -172,6 +172,15 @@ pub struct DayBucket {
     pub minutes: i64,
 }
 
+/// Netto-Rechnungssumme eines Kalendermonats („YYYY-MM“).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonthBucket {
+    pub month: String,
+    pub cents: i64,
+    pub invoices: i64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CustomerBucket {
@@ -205,6 +214,8 @@ pub struct Dashboard {
     pub open_tasks: i64,
     pub overdue: Vec<OverdueTask>,
     pub last_14_days: Vec<DayBucket>,
+    /// Die letzten zwölf Monate lückenlos, ältester zuerst.
+    pub last_12_months: Vec<MonthBucket>,
     pub by_customer_unbilled: Vec<CustomerBucket>,
     pub active_customers: i64,
 }

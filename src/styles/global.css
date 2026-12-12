@@ -1198,6 +1198,29 @@ p {
   color: var(--text);
 }
 
+/* Kompakte Kennzahlen in kleinen Karten */
+.kpi-cols.compact {
+  margin-bottom: 22px;
+}
+
+.kpi-cols.compact .kpi {
+  padding: 0 12px;
+}
+
+.kpi-cols.compact .kpi:first-child {
+  padding-left: 0;
+}
+
+.kpi-cols.compact .label {
+  font-size: 12.5px;
+}
+
+.kpi-cols.compact .value {
+  font-size: 21px;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+}
+
 /* Punktmatrix: eine Spalte pro Tag */
 .dots {
   display: flex;

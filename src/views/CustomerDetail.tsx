@@ -10,6 +10,7 @@ import { IconArchive, IconPencil, IconPlay, IconPlus, IconTrash } from "../compo
 import { TaskList } from "../components/TaskList";
 import { TimeEntryFormDialog, TimeEntryTable } from "../components/TimeEntryTable";
 import { InvoicePanel } from "../components/InvoicePanel";
+import { RevenueChart } from "../components/RevenueChart";
 import { StartTimerDialog } from "../components/TimerPanel";
 import { CustomerFormDialog } from "./Customers";
 
@@ -137,7 +138,9 @@ export function CustomerDetail({
           )}
         </div>
 
-        <div className="tabs">
+        <RevenueChart customerId={summary.id} />
+
+        <div className="tabs" style={{ marginTop: 18 }}>
           <button aria-selected={tab === "tasks"} onClick={() => setTab("tasks")}>
             Aufgaben
           </button>

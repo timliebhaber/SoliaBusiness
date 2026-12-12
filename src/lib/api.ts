@@ -6,6 +6,7 @@ import type {
   CustomerInput,
   CustomerSummary,
   Dashboard,
+  MonthBucket,
   ErrorKind,
   InvoicePreview,
   InvoiceRecord,
@@ -110,6 +111,8 @@ export const api = {
 
   // -------------------------------------------------------- Auswertung
   dashboard: () => call<Dashboard>("get_dashboard"),
+  customerRevenue: (customerId: number) =>
+    call<MonthBucket[]>("get_customer_revenue", { customerId }),
   exportCsv: (path: string, filter: TimeEntryFilter) =>
     call<number>("export_time_entries_csv", { path, filter }),
 

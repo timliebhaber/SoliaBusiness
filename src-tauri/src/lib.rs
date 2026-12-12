@@ -136,6 +136,7 @@ pub fn run() {
             commands::time::delete_time_entry,
             commands::time::list_time_entries,
             commands::dashboard::get_dashboard,
+            commands::dashboard::get_customer_revenue,
             commands::settings::get_settings,
             commands::settings::save_settings,
             commands::settings::set_sevdesk_token,

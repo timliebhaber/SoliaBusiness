@@ -40,47 +40,68 @@ function CardHead({
   );
 }
 
-/** Schraffierte Säulen der letzten 14 Tage; heute bzw. die überfahrene Säule ist hervorgehoben. */
-function DayBars({ data }: { data: Dashboard["last14Days"] }) {
+type BarItem = { key: string; label: string; value: number; tip: ReactNode };
+
+/** Schraffierte Säulen; die letzte bzw. die überfahrene Säule ist hervorgehoben. */
+function Bars({ items, minMax = 1 }: { items: BarItem[]; minMax?: number }) {
   const [hover, setHover] = useState<number | null>(null);
-  const max = Math.max(60, ...data.map((d) => d.minutes));
-  const active = hover ?? data.length - 1;
-  const day = data[active];
+  const max = Math.max(minMax, ...items.map((d) => d.value));
+  const active = hover ?? items.length - 1;
+  const item = items[active];
   const plotHeight = 180;
+  const barHeight = (value: number) =>
+    value <= 0 ? 3 : Math.max(8, (value / max) * plotHeight);
 
   return (
     <div className="bars" onMouseLeave={() => setHover(null)}>
-      {data.map((d, index) => {
-        const height = d.minutes === 0 ? 3 : Math.max(8, (d.minutes / max) * plotHeight);
-        return (
-          <div
-            key={d.date}
-            className={`bar-col ${index === active ? "active" : ""}`}
-            onMouseEnter={() => setHover(index)}
-          >
-            <div className={`bar ${d.minutes === 0 ? "zero" : ""}`} style={{ height }} />
-            <span className="bar-label">{formatWeekday(d.date)}</span>
-          </div>
-        );
-      })}
-      {day ? (
+      {items.map((d, index) => (
+        <div
+          key={d.key}
+          className={`bar-col ${index === active ? "active" : ""}`}
+          onMouseEnter={() => setHover(index)}
+        >
+          <div className={`bar ${d.value <= 0 ? "zero" : ""}`} style={{ height: barHeight(d.value) }} />
+          <span className="bar-label">{d.label}</span>
+        </div>
+      ))}
+      {item ? (
         <div
           className="chart-tip"
           style={{
-            left: `${Math.min(84, Math.max(16, ((active + 0.5) / data.length) * 100))}%`,
-            top: Math.max(
-              26,
-              220 - 30 - (day.minutes === 0 ? 3 : Math.max(8, (day.minutes / max) * plotHeight)) - 22,
-            ),
+            left: `${Math.min(84, Math.max(16, ((active + 0.5) / items.length) * 100))}%`,
+            top: Math.max(26, 220 - 30 - barHeight(item.value) - 22),
           }}
         >
-          <strong>{formatDuration(day.minutes)}</strong> erfasst
-          <span className="sep">|</span>
-          {formatWeekday(day.date)}, {shortDay(day.date)}
+          {item.tip}
         </div>
       ) : null}
     </div>
   );
+}
+
+function monthDate(month: string): Date {
+  const [year = 1970, mon = 1] = month.split("-").map(Number);
+  return new Date(year, mon - 1, 1, 12);
+}
+
+function MonthBars({ data }: { data: Dashboard["last12Months"] }) {
+  const items = data.map((m) => {
+    const date = monthDate(m.month);
+    return {
+      key: m.month,
+      label: date.toLocaleDateString("de-DE", { month: "short" }).replace(/\.$/, ""),
+      value: m.cents,
+      tip: (
+        <>
+          <strong>{formatCents(m.cents)}</strong> netto
+          <span className="sep">|</span>
+          {date.toLocaleDateString("de-DE", { month: "long", year: "numeric" })}
+          {m.invoices > 0 ? ` · ${m.invoices} ${m.invoices === 1 ? "Rechnung" : "Rechnungen"}` : ""}
+        </>
+      ),
+    };
+  });
+  return <Bars items={items} />;
 }
 
 /** Punktmatrix: je Tag bis zu fünf Punkte, die stärksten Tage voll eingefärbt. */
@@ -181,6 +202,18 @@ export function DashboardView({ onNavigate }: { onNavigate: (route: Route) => vo
     };
   }, [data]);
 
+  const revenue = useMemo(() => {
+    const months = data?.last12Months ?? [];
+    const year = String(new Date().getFullYear());
+    return {
+      thisMonth: months.at(-1)?.cents ?? 0,
+      lastMonth: months.at(-2)?.cents ?? 0,
+      thisYear: months
+        .filter((m) => m.month.startsWith(`${year}-`))
+        .reduce((sum, m) => sum + m.cents, 0),
+    };
+  }, [data]);
+
   const today = new Date().toLocaleDateString("de-DE", {
     weekday: "long",
     day: "numeric",
@@ -219,28 +252,28 @@ export function DashboardView({ onNavigate }: { onNavigate: (route: Route) => vo
             ) : null}
 
             <div className="dash-grid">
-              {/* Arbeitszeit */}
+              {/* Umsatz je Monat */}
               <div className="card span-2">
                 <CardHead
-                  title="Arbeitszeit"
-                  action="Zeiten ansehen"
-                  onAction={() => onNavigate({ name: "time" })}
+                  title="Umsatz"
+                  action="Zu den Rechnungen"
+                  onAction={() => onNavigate({ name: "invoices" })}
                 />
                 <div className="kpi-cols">
                   <div className="kpi strong">
-                    <div className="label">Heute</div>
-                    <div className="value">{formatDuration(data.todayMinutes)}</div>
-                  </div>
-                  <div className="kpi">
-                    <div className="label">Diese Woche</div>
-                    <div className="value">{formatDuration(data.weekMinutes)}</div>
-                  </div>
-                  <div className="kpi">
                     <div className="label">Dieser Monat</div>
-                    <div className="value">{formatDuration(data.monthMinutes)}</div>
+                    <div className="value">{formatCents(revenue.thisMonth)}</div>
+                  </div>
+                  <div className="kpi">
+                    <div className="label">Vormonat</div>
+                    <div className="value">{formatCents(revenue.lastMonth)}</div>
+                  </div>
+                  <div className="kpi">
+                    <div className="label">Dieses Jahr</div>
+                    <div className="value">{formatCents(revenue.thisYear)}</div>
                   </div>
                 </div>
-                <DayBars data={data.last14Days} />
+                <MonthBars data={data.last12Months} />
               </div>
 
               {/* Unabgerechnet */}
@@ -329,22 +362,40 @@ export function DashboardView({ onNavigate }: { onNavigate: (route: Route) => vo
                 )}
               </div>
 
-              {/* Aktive Tage + Bestand */}
+              {/* Arbeitszeit + Bestand */}
               <div className="dash-stack">
                 <div className="card mini-card">
-                  <CardHead title="Aktive Tage">
+                  <CardHead
+                    title="Arbeitszeit"
+                    action="Zeiten ansehen"
+                    onAction={() => onNavigate({ name: "time" })}
+                  >
                     {days.peak ? (
                       <span className="badge badge-neutral">
                         Spitze: {formatWeekday(days.peak.date)}
                       </span>
                     ) : null}
                   </CardHead>
+                  <div className="kpi-cols compact">
+                    <div className="kpi strong">
+                      <div className="label">Heute</div>
+                      <div className="value">{formatDuration(data.todayMinutes)}</div>
+                    </div>
+                    <div className="kpi">
+                      <div className="label">Woche</div>
+                      <div className="value">{formatDuration(data.weekMinutes)}</div>
+                    </div>
+                    <div className="kpi">
+                      <div className="label">Monat</div>
+                      <div className="value">{formatDuration(data.monthMinutes)}</div>
+                    </div>
+                  </div>
                   <div className="mini-body">
                     <span className="mini-number">{days.activeDays}</span>
                     <DayDots data={data.last14Days} />
                   </div>
                   <div className="muted-text" style={{ marginTop: 10 }}>
-                    von 14 Tagen · Ø {formatDuration(days.average)} pro Arbeitstag
+                    aktive von 14 Tagen · Ø {formatDuration(days.average)} pro Arbeitstag
                   </div>
                 </div>
                 <div className="card mini-card">

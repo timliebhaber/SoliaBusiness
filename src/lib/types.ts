@@ -103,6 +103,13 @@ export interface DayBucket {
   minutes: number;
 }
 
+/** Netto-Rechnungssumme eines Monats („YYYY-MM“). */
+export interface MonthBucket {
+  month: string;
+  cents: number;
+  invoices: number;
+}
+
 export interface CustomerBucket {
   customerId: number;
   customerName: string;
@@ -129,6 +136,7 @@ export interface Dashboard {
   openTasks: number;
   overdue: OverdueTask[];
   last14Days: DayBucket[];
+  last12Months: MonthBucket[];
   byCustomerUnbilled: CustomerBucket[];
   activeCustomers: number;
 }
