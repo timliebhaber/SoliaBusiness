@@ -70,10 +70,10 @@ export function CustomerDetail({
 
   return (
     <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-      <div style={{ padding: "18px 22px 0" }}>
+      <div style={{ padding: "22px 26px 0" }}>
         <div className="row" style={{ alignItems: "flex-start" }}>
           <div style={{ minWidth: 0 }}>
-            <h2 style={{ fontSize: 18, fontWeight: 640, letterSpacing: "-0.02em" }}>
+            <h2 style={{ fontFamily: "var(--font-display)", fontSize: 28, fontWeight: 500, letterSpacing: "-0.035em", lineHeight: 1.15 }}>
               {summary.name}
               {summary.archived ? (
                 <span style={{ marginLeft: 8 }}>
@@ -81,7 +81,7 @@ export function CustomerDetail({
                 </span>
               ) : null}
             </h2>
-            <div style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: 2 }}>
+            <div style={{ fontSize: 13, color: "var(--text-secondary)", marginTop: 4 }}>
               {[summary.company, summary.email].filter(Boolean).join(" · ") || "Keine weiteren Angaben"}
             </div>
           </div>
@@ -111,7 +111,7 @@ export function CustomerDetail({
           </div>
         </div>
 
-        <div className="row row-wrap" style={{ gap: 16, margin: "14px 0 12px", fontSize: 12.5 }}>
+        <div className="row row-wrap" style={{ gap: 18, margin: "16px 0 18px", fontSize: 13 }}>
           <span>
             <strong>{formatDuration(summary.trackedMinutesTotal)}</strong>{" "}
             <span style={{ color: "var(--text-muted)" }}>erfasst</span>
@@ -150,7 +150,7 @@ export function CustomerDetail({
         </div>
       </div>
 
-      <div className="scroll-area" style={{ paddingTop: 4 }}>
+      <div className="scroll-area" style={{ padding: "4px 26px 28px" }}>
         {tab === "tasks" ? <TaskList customerId={summary.id} /> : null}
 
         {tab === "time" ? (

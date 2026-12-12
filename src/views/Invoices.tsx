@@ -92,7 +92,7 @@ export function InvoicesView({ onNavigate }: { onNavigate: (route: Route) => voi
                 Entwürfe erscheinen hier, sobald du sie aus einem Kunden heraus anlegst.
               </EmptyState>
             ) : (
-              <div className="list" style={{ overflowX: "auto" }}>
+              <div className="table-card" style={{ overflowX: "auto" }}>
                 <table className="table">
                   <thead>
                     <tr>

@@ -1,23 +1,18 @@
 import { useMemo } from "react";
 import { useStore } from "../lib/store";
 import { TimerPanel } from "./TimerPanel";
-import {
-  IconClock,
-  IconDashboard,
-  IconReceipt,
-  IconSettings,
-  IconUsers,
-} from "./icons";
+import { IconClock, IconSettings } from "./icons";
 import type { Route } from "../lib/routes";
 
 const ITEMS = [
-  { key: "dashboard", label: "Dashboard", Icon: IconDashboard },
-  { key: "customers", label: "Kunden", Icon: IconUsers },
-  { key: "time", label: "Zeiten", Icon: IconClock },
-  { key: "invoices", label: "Rechnungen", Icon: IconReceipt },
+  { key: "dashboard", label: "Übersicht" },
+  { key: "customers", label: "Kunden" },
+  { key: "time", label: "Zeiten" },
+  { key: "invoices", label: "Rechnungen" },
 ] as const;
 
-export function Sidebar({
+/** Obere Leiste: Marke, Pill-Navigation, Timer und Einstellungen. */
+export function TopBar({
   route,
   onNavigate,
   onStopTimer,
@@ -30,41 +25,42 @@ export function Sidebar({
   const activeCount = useMemo(() => customers.filter((c) => !c.archived).length, [customers]);
 
   return (
-    <aside className="sidebar" data-tauri-drag-region>
-      <div className="titlebar-pad" data-tauri-drag-region />
-      <div className="sidebar-brand" data-tauri-drag-region>
-        <IconClock className="mark" />
+    <header className="topbar" data-tauri-drag-region>
+      <div className="brand" data-tauri-drag-region>
+        <span className="brand-mark">
+          <IconClock />
+        </span>
         SoliaBusiness
       </div>
 
-      <nav className="nav">
-        {ITEMS.map(({ key, label, Icon }) => (
+      <nav className="nav" aria-label="Hauptnavigation">
+        {ITEMS.map(({ key, label }) => (
           <button
             key={key}
             className="nav-item"
             aria-current={route.name === key}
             onClick={() => onNavigate({ name: key } as Route)}
           >
-            <Icon />
             {label}
             {key === "customers" && activeCount > 0 ? (
               <span className="nav-count">{activeCount}</span>
             ) : null}
           </button>
         ))}
+      </nav>
 
-        <div className="nav-section">System</div>
+      <div className="topbar-actions" data-tauri-drag-region>
+        <TimerPanel onStop={onStopTimer} />
         <button
-          className="nav-item"
+          className="icon-round"
+          title="Einstellungen"
+          aria-label="Einstellungen"
           aria-current={route.name === "settings"}
           onClick={() => onNavigate({ name: "settings" })}
         >
           <IconSettings />
-          Einstellungen
         </button>
-      </nav>
-
-      <TimerPanel onStop={onStopTimer} />
-    </aside>
+      </div>
+    </header>
   );
 }

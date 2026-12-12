@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Sidebar } from "./components/Sidebar";
+import { TopBar } from "./components/TopBar";
 import { StopTimerDialog } from "./components/TimerPanel";
 import { useStore } from "./lib/store";
 import { useWeeklyReport } from "./hooks/useWeeklyReport";
@@ -36,7 +36,7 @@ export function App() {
 
   return (
     <div className="app">
-      <Sidebar
+      <TopBar
         route={route}
         onNavigate={setRoute}
         onStopTimer={() => setStopping(true)}

@@ -237,23 +237,16 @@ export function CustomersView({
         </div>
       </header>
 
-      <div style={{ display: "grid", gridTemplateColumns: "294px 1fr", flex: 1, minHeight: 0 }}>
-        <div
-          style={{
-            borderRight: "1px solid var(--line)",
-            display: "flex",
-            flexDirection: "column",
-            minHeight: 0,
-          }}
-        >
-          <div style={{ padding: "10px 14px", borderBottom: "1px solid var(--line)" }}>
+      <div className="split">
+        <div className="pane">
+          <div className="pane-head">
             <Checkbox
               label="Archivierte anzeigen"
               checked={includeArchived}
               onChange={setIncludeArchived}
             />
           </div>
-          <div style={{ overflowY: "auto", flex: 1 }}>
+          <div className="pane-body">
             {loading && list.length === 0 ? (
               <div className="center-fill" style={{ height: 160 }}>
                 <span className="spin" />
@@ -278,7 +271,7 @@ export function CustomersView({
           </div>
         </div>
 
-        <div style={{ minWidth: 0, overflow: "hidden", display: "flex" }}>
+        <div className="pane" style={{ flexDirection: "row" }}>
           {selected ? (
             <CustomerDetail key={selected.id} summary={selected} onNavigate={onNavigate} />
           ) : (

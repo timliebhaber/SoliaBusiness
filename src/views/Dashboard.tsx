@@ -1,54 +1,144 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { useStore } from "../lib/store";
 import { useToast } from "../lib/toast";
-import {
-  formatCents,
-  formatDuration,
-  formatWeekday,
-  formatDate,
-} from "../lib/format";
+import { formatCents, formatDuration, formatWeekday, formatDate } from "../lib/format";
 import type { Dashboard } from "../lib/types";
 import type { Route } from "../lib/routes";
 import { Badge, Button, EmptyState, Notice } from "../components/ui";
-import { IconInbox } from "../components/icons";
+import { IconChevron, IconInbox, IconInfo } from "../components/icons";
 
-function Stat({
-  label,
-  value,
-  foot,
-  tone,
+const METER_TONES = ["green", "", "pink", "orange"] as const;
+
+function shortDay(isoDate: string): string {
+  const date = new Date(`${isoDate}T12:00:00`);
+  return date.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" });
+}
+
+function CardHead({
+  title,
+  action,
+  onAction,
+  children,
 }: {
-  label: string;
-  value: string;
-  foot?: string;
-  tone?: "accent" | "warn" | "danger";
+  title: string;
+  action?: string;
+  onAction?: () => void;
+  children?: ReactNode;
 }) {
   return (
-    <div className={`stat ${tone ?? ""}`}>
-      <div className="label">{label}</div>
-      <div className="value">{value}</div>
-      {foot ? <div className="foot">{foot}</div> : null}
+    <div className="card-head">
+      <div className="card-title">{title}</div>
+      {children}
+      <span className="spacer" />
+      {onAction ? (
+        <button className="icon-round" title={action} aria-label={action} onClick={onAction}>
+          <IconChevron />
+        </button>
+      ) : null}
     </div>
   );
 }
 
-function DayChart({ data }: { data: Dashboard["last14Days"] }) {
+/** Schraffierte Säulen der letzten 14 Tage; heute bzw. die überfahrene Säule ist hervorgehoben. */
+function DayBars({ data }: { data: Dashboard["last14Days"] }) {
+  const [hover, setHover] = useState<number | null>(null);
   const max = Math.max(60, ...data.map((d) => d.minutes));
+  const active = hover ?? data.length - 1;
+  const day = data[active];
+  const plotHeight = 180;
+
   return (
-    <div className="chart">
-      {data.map((day) => {
-        const height = day.minutes === 0 ? 2 : Math.max(4, (day.minutes / max) * 88);
+    <div className="bars" onMouseLeave={() => setHover(null)}>
+      {data.map((d, index) => {
+        const height = d.minutes === 0 ? 3 : Math.max(8, (d.minutes / max) * plotHeight);
         return (
-          <div className="chart-col" key={day.date} title={`${formatDate(day.date)}: ${formatDuration(day.minutes)}`}>
-            <div
-              className={`chart-bar ${day.minutes === 0 ? "zero" : ""}`}
-              style={{ height }}
-            />
-            <span className="chart-label">{formatWeekday(day.date)}</span>
+          <div
+            key={d.date}
+            className={`bar-col ${index === active ? "active" : ""}`}
+            onMouseEnter={() => setHover(index)}
+          >
+            <div className={`bar ${d.minutes === 0 ? "zero" : ""}`} style={{ height }} />
+            <span className="bar-label">{formatWeekday(d.date)}</span>
           </div>
         );
       })}
+      {day ? (
+        <div
+          className="chart-tip"
+          style={{
+            left: `${Math.min(84, Math.max(16, ((active + 0.5) / data.length) * 100))}%`,
+            top: Math.max(
+              26,
+              220 - 30 - (day.minutes === 0 ? 3 : Math.max(8, (day.minutes / max) * plotHeight)) - 22,
+            ),
+          }}
+        >
+          <strong>{formatDuration(day.minutes)}</strong> erfasst
+          <span className="sep">|</span>
+          {formatWeekday(day.date)}, {shortDay(day.date)}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Punktmatrix: je Tag bis zu fünf Punkte, die stärksten Tage voll eingefärbt. */
+function DayDots({ data }: { data: Dashboard["last14Days"] }) {
+  const max = Math.max(1, ...data.map((d) => d.minutes));
+  return (
+    <div className="dots">
+      {data.map((d) => {
+        const level = d.minutes === 0 ? 1 : Math.max(1, Math.ceil((d.minutes / max) * 5));
+        const kind = d.minutes === 0 ? "empty" : d.minutes === max ? "peak" : "";
+        return (
+          <div
+            key={d.date}
+            className={`dots-col ${kind}`}
+            title={`${formatWeekday(d.date)}, ${shortDay(d.date)}: ${formatDuration(d.minutes)}`}
+          >
+            {Array.from({ length: level }, (_, i) => (
+              <span key={i} />
+            ))}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function Insight({ data }: { data: Dashboard["last14Days"] }) {
+  const prev = data.slice(0, 7).reduce((sum, d) => sum + d.minutes, 0);
+  const last = data.slice(-7).reduce((sum, d) => sum + d.minutes, 0);
+
+  let big: string;
+  let headline: string;
+  let body: string;
+  if (prev > 0) {
+    const pct = Math.round(((last - prev) / prev) * 100);
+    big = `${pct > 0 ? "+" : ""}${pct} %`;
+    headline =
+      pct >= 0
+        ? `Mehr gearbeitet als in der Woche davor.`
+        : `Weniger erfasst als in der Woche davor.`;
+    body = `${formatDuration(last)} in den letzten 7 Tagen, gegenüber ${formatDuration(prev)} in den 7 Tagen davor.`;
+  } else {
+    big = formatDuration(last);
+    headline = "In den letzten 7 Tagen erfasst.";
+    body =
+      last > 0
+        ? "Für die Woche davor liegen keine Zeiten vor — der Vergleich startet nächste Woche."
+        : "Noch keine Zeiten in den letzten zwei Wochen. Starte den Timer oben rechts.";
+  }
+
+  return (
+    <div className="insight">
+      <span className="insight-chip">
+        <IconInfo /> Wochenvergleich
+      </span>
+      <div className="big">{big}</div>
+      <div className="headline">{headline}</div>
+      <div className="body">{body}</div>
     </div>
   );
 }
@@ -76,12 +166,39 @@ export function DashboardView({ onNavigate }: { onNavigate: (route: Route) => vo
     };
   }, [version, toast]);
 
+  const days = useMemo(() => {
+    if (!data) return null;
+    const active = data.last14Days.filter((d) => d.minutes > 0);
+    const total = active.reduce((sum, d) => sum + d.minutes, 0);
+    const peak = active.reduce<(typeof active)[number] | null>(
+      (best, d) => (best == null || d.minutes > best.minutes ? d : best),
+      null,
+    );
+    return {
+      activeDays: active.length,
+      average: active.length > 0 ? Math.round(total / active.length) : 0,
+      peak,
+    };
+  }, [data]);
+
+  const today = new Date().toLocaleDateString("de-DE", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  });
+
   return (
     <>
       <header className="content-header" data-tauri-drag-region>
         <div>
-          <h1>Dashboard</h1>
-          <div className="sub">Überblick über Zeit, offene Aufgaben und Außenstände</div>
+          <h1>Übersicht</h1>
+          <div className="sub">{today}</div>
+        </div>
+        <div className="header-actions">
+          <Button onClick={() => onNavigate({ name: "time" })}>Zeiten ansehen</Button>
+          <Button variant="primary" onClick={() => onNavigate({ name: "customers" })}>
+            Zu den Kunden
+          </Button>
         </div>
       </header>
 
@@ -90,63 +207,116 @@ export function DashboardView({ onNavigate }: { onNavigate: (route: Route) => vo
           <div className="center-fill">
             <span className="spin" />
           </div>
-        ) : !data ? (
+        ) : !data || !days ? (
           <EmptyState icon={<IconInbox />} title="Keine Daten verfügbar" />
         ) : (
-          <div className="stack" style={{ gap: 20 }}>
-            <div className="stat-grid">
-              <Stat label="Heute" value={formatDuration(data.todayMinutes)} />
-              <Stat label="Diese Woche" value={formatDuration(data.weekMinutes)} />
-              <Stat label="Dieser Monat" value={formatDuration(data.monthMinutes)} />
-              <Stat
-                label="Unabgerechnet"
-                value={formatCents(data.unbilledCents)}
-                foot={formatDuration(data.unbilledMinutes)}
-                tone="accent"
-              />
-            </div>
-
+          <div className="stack" style={{ gap: 18 }}>
             {data.unbilledMinutesWithoutRate > 0 ? (
               <Notice tone="warn">
                 {formatDuration(data.unbilledMinutesWithoutRate)} unabgerechnete Zeit entfallen auf
-                Kunden ohne hinterlegten Stundensatz und fehlen deshalb im Betrag oben.
+                Kunden ohne hinterlegten Stundensatz und fehlen deshalb im Betrag unten.
               </Notice>
             ) : null}
 
-            <div className="card">
-              <div className="card-title">Letzte 14 Tage</div>
-              <DayChart data={data.last14Days} />
-            </div>
-
-            <div className="grid-2" style={{ alignItems: "start" }}>
-              <div className="card">
-                <div className="card-title">Überfällige Aufgaben</div>
-                {data.overdue.length === 0 ? (
-                  <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
-                    Nichts überfällig — sauber.
+            <div className="dash-grid">
+              {/* Arbeitszeit */}
+              <div className="card span-2">
+                <CardHead
+                  title="Arbeitszeit"
+                  action="Zeiten ansehen"
+                  onAction={() => onNavigate({ name: "time" })}
+                />
+                <div className="kpi-cols">
+                  <div className="kpi strong">
+                    <div className="label">Heute</div>
+                    <div className="value">{formatDuration(data.todayMinutes)}</div>
                   </div>
+                  <div className="kpi">
+                    <div className="label">Diese Woche</div>
+                    <div className="value">{formatDuration(data.weekMinutes)}</div>
+                  </div>
+                  <div className="kpi">
+                    <div className="label">Dieser Monat</div>
+                    <div className="value">{formatDuration(data.monthMinutes)}</div>
+                  </div>
+                </div>
+                <DayBars data={data.last14Days} />
+              </div>
+
+              {/* Unabgerechnet */}
+              <div className="card">
+                <CardHead
+                  title="Unabgerechnet"
+                  action="Zu den Rechnungen"
+                  onAction={() => onNavigate({ name: "invoices" })}
+                />
+                <div className="row" style={{ gap: 14, alignItems: "center", flexWrap: "wrap" }}>
+                  <span className="big-number">{formatCents(data.unbilledCents)}</span>
+                  <span className="delta">{formatDuration(data.unbilledMinutes)}</span>
+                </div>
+                <div className="divider" />
+                {data.byCustomerUnbilled.length === 0 ? (
+                  <div className="muted-text">Alles abgerechnet.</div>
                 ) : (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                    {data.overdue.slice(0, 8).map((task) => (
+                  <div className="stack" style={{ gap: 18 }}>
+                    {data.byCustomerUnbilled.slice(0, 4).map((bucket, index) => {
+                      const share =
+                        data.unbilledMinutes > 0
+                          ? (bucket.minutes / data.unbilledMinutes) * 100
+                          : 0;
+                      return (
+                        <button
+                          key={bucket.customerId}
+                          style={{
+                            background: "transparent",
+                            border: 0,
+                            padding: 0,
+                            textAlign: "left",
+                          }}
+                          onClick={() =>
+                            onNavigate({ name: "customers", customerId: bucket.customerId })
+                          }
+                        >
+                          <div className="legend-row">
+                            <span className="name truncate">{bucket.customerName}</span>
+                            <span className="amount">
+                              {bucket.cents > 0
+                                ? formatCents(bucket.cents)
+                                : formatDuration(bucket.minutes)}
+                            </span>
+                          </div>
+                          <div className={`meter ${METER_TONES[index % METER_TONES.length]}`}>
+                            <span style={{ width: `${share}%` }} />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Überfällig */}
+              <div className="card">
+                <CardHead
+                  title="Überfällig"
+                  action="Zu den Kunden"
+                  onAction={() => onNavigate({ name: "customers" })}
+                />
+                {data.overdue.length === 0 ? (
+                  <div className="muted-text">Nichts überfällig — sauber.</div>
+                ) : (
+                  <div style={{ margin: "0 -12px" }}>
+                    {data.overdue.slice(0, 6).map((task) => (
                       <button
                         key={task.id}
-                        className="row"
-                        style={{
-                          background: "transparent",
-                          border: 0,
-                          padding: 0,
-                          textAlign: "left",
-                          width: "100%",
-                        }}
+                        className="list-row"
                         onClick={() =>
                           onNavigate({ name: "customers", customerId: task.customerId })
                         }
                       >
-                        <div className="grow" style={{ minWidth: 0 }}>
-                          <div className="truncate" style={{ fontWeight: 500 }}>
-                            {task.title}
-                          </div>
-                          <div className="secondary" style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                        <div className="grow">
+                          <div className="primary truncate">{task.title}</div>
+                          <div className="secondary truncate">
                             {task.customerName} · fällig {formatDate(task.deadline)}
                           </div>
                         </div>
@@ -159,56 +329,37 @@ export function DashboardView({ onNavigate }: { onNavigate: (route: Route) => vo
                 )}
               </div>
 
-              <div className="card">
-                <div className="card-title">Unabgerechnet je Kunde</div>
-                {data.byCustomerUnbilled.length === 0 ? (
-                  <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
-                    Alles abgerechnet.
+              {/* Aktive Tage + Bestand */}
+              <div className="dash-stack">
+                <div className="card mini-card">
+                  <CardHead title="Aktive Tage">
+                    {days.peak ? (
+                      <span className="badge badge-neutral">
+                        Spitze: {formatWeekday(days.peak.date)}
+                      </span>
+                    ) : null}
+                  </CardHead>
+                  <div className="mini-body">
+                    <span className="mini-number">{days.activeDays}</span>
+                    <DayDots data={data.last14Days} />
                   </div>
-                ) : (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                    {data.byCustomerUnbilled.slice(0, 8).map((bucket) => {
-                      const share =
-                        data.unbilledMinutes > 0
-                          ? (bucket.minutes / data.unbilledMinutes) * 100
-                          : 0;
-                      return (
-                        <div key={bucket.customerId}>
-                          <div className="row" style={{ marginBottom: 4 }}>
-                            <span className="truncate" style={{ fontWeight: 500 }}>
-                              {bucket.customerName}
-                            </span>
-                            <span className="spacer" />
-                            <span className="numeric" style={{ fontSize: 12 }}>
-                              {formatDuration(bucket.minutes)}
-                            </span>
-                            <span
-                              className="numeric"
-                              style={{ fontSize: 12, minWidth: 76, color: "var(--text-secondary)" }}
-                            >
-                              {bucket.cents > 0 ? formatCents(bucket.cents) : "kein Satz"}
-                            </span>
-                          </div>
-                          <div className="meter">
-                            <span style={{ width: `${share}%` }} />
-                          </div>
-                        </div>
-                      );
-                    })}
+                  <div className="muted-text" style={{ marginTop: 10 }}>
+                    von 14 Tagen · Ø {formatDuration(days.average)} pro Arbeitstag
                   </div>
-                )}
+                </div>
+                <div className="card mini-card">
+                  <CardHead title="Offene Aufgaben" />
+                  <div className="mini-body">
+                    <span className="mini-number">{data.openTasks}</span>
+                    <div className="mini-side">
+                      <div className="k">bei aktiven Kunden</div>
+                      <div className="v">{data.activeCustomers}</div>
+                    </div>
+                  </div>
+                </div>
               </div>
-            </div>
 
-            <div className="row">
-              <Button onClick={() => onNavigate({ name: "customers" })}>
-                Zu den Kunden
-              </Button>
-              <Button onClick={() => onNavigate({ name: "time" })}>Zeiten ansehen</Button>
-              <span className="spacer" />
-              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                {data.activeCustomers} aktive Kunden · {data.openTasks} offene Aufgaben
-              </span>
+              <Insight data={data.last14Days} />
             </div>
           </div>
         )}

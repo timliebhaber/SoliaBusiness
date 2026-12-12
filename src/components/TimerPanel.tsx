@@ -320,40 +320,35 @@ export function TimerPanel({ onStop }: { onStop: () => void }) {
 
   return (
     <>
-      <div className={`timer-panel ${runningTimer ? "running" : ""}`}>
-        {runningTimer ? (
-          <>
-            <div className="row">
-              <span className="pulse" />
-              <span className="timer-clock">{formatStopwatch(elapsed)}</span>
-            </div>
-            <div className="timer-label truncate">
-              {runningTimer.customerName}
-              {runningTimer.taskTitle ? ` · ${runningTimer.taskTitle}` : ""}
-            </div>
-            <div className="row" style={{ marginTop: 8 }}>
-              <Button variant="running" onClick={onStop} style={{ flex: 1 }}>
-                <IconStop /> Stoppen
-              </Button>
-              <Button
-                variant="ghost"
-                className="btn-icon"
-                title="Aufgabe oder Startzeit ändern"
-                onClick={() => setEditing(true)}
-              >
-                ⋯
-              </Button>
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="timer-idle">Kein Timer aktiv</div>
-            <Button block variant="default" style={{ marginTop: 8 }} onClick={() => setStarting(true)}>
-              <IconPlay /> Timer starten
-            </Button>
-          </>
-        )}
-      </div>
+      {runningTimer ? (
+        <div className="timer-chip running">
+          <span className="pulse" />
+          <span className="timer-clock">{formatStopwatch(elapsed)}</span>
+          <button
+            className="timer-label truncate"
+            title={`${runningTimer.customerName}${
+              runningTimer.taskTitle ? ` · ${runningTimer.taskTitle}` : ""
+            } — Aufgabe oder Startzeit ändern`}
+            onClick={() => setEditing(true)}
+          >
+            {runningTimer.customerName}
+            {runningTimer.taskTitle ? ` · ${runningTimer.taskTitle}` : ""}
+          </button>
+          <Button
+            variant="running"
+            className="btn-icon"
+            title="Timer stoppen"
+            aria-label="Timer stoppen"
+            onClick={onStop}
+          >
+            <IconStop />
+          </Button>
+        </div>
+      ) : (
+        <Button className="timer-start" onClick={() => setStarting(true)}>
+          <IconPlay /> Timer starten
+        </Button>
+      )}
 
       {starting ? <StartTimerDialog onClose={() => setStarting(false)} /> : null}
       {editing ? <EditRunningDialog onClose={() => setEditing(false)} /> : null}

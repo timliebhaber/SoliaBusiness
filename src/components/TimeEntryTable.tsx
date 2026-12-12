@@ -242,7 +242,7 @@ export function TimeEntryTable({
 
   return (
     <>
-      <div className="list" style={{ overflowX: "auto" }}>
+      <div className="table-card" style={{ overflowX: "auto" }}>
         <table className="table">
           <thead>
             <tr>
