@@ -3,6 +3,7 @@ import { api } from "../lib/api";
 import { useStore } from "../lib/store";
 import { useToast } from "../lib/toast";
 import { formatStopwatch, formatDuration, toLocalInput, fromLocalInput } from "../lib/format";
+import { newestTask } from "../lib/tasks";
 import type { Task } from "../lib/types";
 import { Button, ConfirmDialog, Field, Modal, Select, TextArea, TextInput } from "./ui";
 import { IconPlay, IconStop } from "./icons";
@@ -46,9 +47,15 @@ export function StartTimerDialog({
     api
       .listTasks(customerId)
       .then((list) => {
-        if (!cancelled) setTasks(
-            list.filter((t) => !t.archived && (t.status !== "done" || t.id === presetTaskId)),
-          );
+        if (cancelled) return;
+        const visible = list.filter(
+          (t) =>
+            t.id === presetTaskId || (!t.archived && t.status !== "done" && !t.invoiced),
+        );
+        setTasks(visible);
+        // Vorgegebene Aufgabe behalten, sonst die zuletzt angelegte vorauswählen.
+        const preset = visible.find((t) => t.id === presetTaskId);
+        setTaskId((preset ?? newestTask(visible))?.id ?? null);
       })
       .catch((error) => toast.error(error, "Aufgaben konnten nicht geladen werden"));
     return () => {
@@ -238,7 +245,9 @@ function EditRunningDialog({ onClose }: { onClose: () => void }) {
     api
       .listTasks(runningTimer.customerId)
       .then((list) => setTasks(
-          list.filter((t) => t.id === taskId || (!t.archived && t.status !== "done")),
+          list.filter(
+            (t) => t.id === taskId || (!t.archived && t.status !== "done" && !t.invoiced),
+          ),
         ))
       .catch((error) => toast.error(error, "Aufgaben konnten nicht geladen werden"));
     // Nur beim Öffnen laden — die Auswahl soll währenddessen nicht springen.

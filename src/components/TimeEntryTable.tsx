@@ -9,6 +9,7 @@ import {
   fromLocalInput,
   toLocalInput,
 } from "../lib/format";
+import { newestTask } from "../lib/tasks";
 import type { Task, TimeEntry } from "../lib/types";
 import {
   Badge,
@@ -62,8 +63,16 @@ export function TimeEntryFormDialog({
     api
       .listTasks(customerId)
       .then((list) => {
-        if (!cancelled)
-          setTasks(list.filter((t) => !t.archived || t.id === entry?.taskId));
+        if (cancelled) return;
+        // Erledigte, abgerechnete und archivierte Aufgaben nicht mehr anbieten —
+        // außer der Eintrag hängt bereits daran.
+        const visible = list.filter(
+          (t) =>
+            t.id === entry?.taskId || (!t.archived && t.status !== "done" && !t.invoiced),
+        );
+        setTasks(visible);
+        // Neue Zeit: automatisch die zuletzt angelegte Aufgabe vorauswählen.
+        if (!entry) setTaskId(newestTask(visible)?.id ?? null);
       })
       .catch((error) => toast.error(error, "Aufgaben konnten nicht geladen werden"));
     return () => {
