@@ -73,18 +73,21 @@ weder die SQLite-Datei noch das Frontend — die UI sieht nur die letzten vier Z
 
 **Vergangene Daten in der Übersicht**
 
-Rechnungen, Konten und Kontobewegungen werden nur gelesen und lokal gespiegelt
-(`sevdesk_invoices`, `sevdesk_receipts`) — automatisch, wenn der Stand älter als
+Rechnungen, Belege, Konten und Kontobewegungen werden nur gelesen und lokal gespiegelt
+(`sevdesk_invoices`, `sevdesk_transactions`) — automatisch, wenn der Stand älter als
 zwölf Stunden ist, oder über „SevDesk abgleichen“.
 
-* **Umsatz** = Netto-Rechnungssummen nach Rechnungsdatum. Maßgeblich ist SevDesk;
-  Stornos zählen negativ, Mahnungen und Vorlagen gar nicht. Zahlungen zu älteren
-  Rechnungen, die in SevDesk fehlen, zählen netto im Zahlungsmonat mit (nur in der
-  Gesamtsicht, nicht pro Kunde).
+* **Profit** = Eingänge minus Ausgänge, netto und nach Zahlungsdatum.
 * **Eingänge** = Zahlungen auf dem Bankkonto nach Valutadatum, Summen netto (19 % USt.
   herausgerechnet), Einzelbeträge brutto wie auf dem Kontoauszug. Als Einnahme zählt,
   was in SevDesk zugeordnet ist oder eine Rechnungsnummer im Verwendungszweck nennt.
-  Die Einordnung lässt sich je Eingang ändern und übersteht den nächsten Abgleich.
+* **Ausgänge** = Abbuchungen. Als Betriebsausgabe zählt, was in SevDesk zugeordnet ist
+  oder zu einem Ausgabenbeleg mit gleichem Bruttobetrag passt (Belegdatum höchstens
+  60 Tage vor oder 14 Tage nach der Zahlung). Privat markierte Buchungen und Zahlungen
+  ans Finanzamt zählen nicht. Netto gilt laut Beleg, ohne Beleg zählt der volle Betrag.
+* Die Einordnung lässt sich je Zahlung ändern und übersteht den nächsten Abgleich.
+* **Umsatz pro Kunde** (Kundenansicht) = Netto-Rechnungssummen nach Rechnungsdatum.
+  Maßgeblich ist SevDesk; Stornos zählen negativ, Mahnungen und Vorlagen gar nicht.
 * Zahlungen, die zusätzlich in einem Offline-Konto stehen, werden nicht doppelt gezählt.
 
 **Fehlerverhalten**

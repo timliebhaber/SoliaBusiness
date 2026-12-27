@@ -48,15 +48,34 @@ fn position_amount(minutes: i64, increment: i64, rate_cents: i64) -> (i64, f64, 
 /// ausweisen würde: je Aufgabe auf die Taktung aufgerundet, Stunden auf zwei
 /// Stellen. Kunden ohne Stundensatz fehlen in der Map.
 pub fn unbilled_cents_by_customer(conn: &Connection) -> AppResult<HashMap<i64, i64>> {
+    net_by_customer(conn, true, None)
+}
+
+/// Verdienst je Kunde seit `from`: erfasste Zeit mal Stundensatz, egal ob schon
+/// abgerechnet. Rechnet wie die Rechnung, damit die Beträge zusammenpassen.
+pub fn earned_cents_by_customer(
+    conn: &Connection,
+    from: NaiveDate,
+) -> AppResult<HashMap<i64, i64>> {
+    net_by_customer(conn, false, Some(from))
+}
+
+fn net_by_customer(
+    conn: &Connection,
+    only_unbilled: bool,
+    from: Option<NaiveDate>,
+) -> AppResult<HashMap<i64, i64>> {
     let increment = load_settings(conn)?.billing_increment_minutes;
     let mut stmt = conn.prepare(
         "SELECT e.customer_id, c.hourly_rate_cents, COALESCE(SUM(e.duration_minutes),0)
            FROM time_entries e
            JOIN customers c ON c.id = e.customer_id
-          WHERE e.invoiced = 0 AND e.end_time IS NOT NULL AND c.hourly_rate_cents IS NOT NULL
+          WHERE e.end_time IS NOT NULL AND c.hourly_rate_cents IS NOT NULL
+            AND (?1 = 0 OR e.invoiced = 0)
+            AND (?2 IS NULL OR date(e.start_time,'localtime') >= ?2)
           GROUP BY e.customer_id, e.task_id",
     )?;
-    let rows = stmt.query_map([], |r| {
+    let rows = stmt.query_map(params![only_unbilled, from.map(|d| d.to_string())], |r| {
         Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
     })?;
     let mut out = HashMap::new();

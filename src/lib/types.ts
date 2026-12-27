@@ -108,18 +108,19 @@ export interface MonthBucket {
   month: string;
   cents: number;
   invoices: number;
-  /** Zahlungen zu Rechnungen, die der Abgleich nicht kennt; in `cents` enthalten. */
-  legacyPayments: number;
 }
 
 export interface CustomerBucket {
   customerId: number;
   customerName: string;
-  /** Unabgerechnete Minuten. */
-  minutes: number;
-  /** Alle erfassten Minuten, abgerechnete eingeschlossen. */
-  totalMinutes: number;
-  cents: number;
+  unbilledMinutes: number;
+  /** In diesem Monat erfasst, abgerechnete Zeit eingeschlossen. */
+  monthMinutes: number;
+  /** Verdienst dieses Monats; null ohne Stundensatz. */
+  monthCents: number | null;
+  /** Summe der Schätzungen laufender Aufgaben und die Zeit darauf. */
+  estimatedMinutes: number;
+  trackedMinutes: number;
 }
 
 export interface OverdueTask {
@@ -141,21 +142,21 @@ export interface Dashboard {
   openTasks: number;
   overdue: OverdueTask[];
   last14Days: DayBucket[];
-  last12Months: MonthBucket[];
-  byCustomerUnbilled: CustomerBucket[];
+  customers: CustomerBucket[];
   activeCustomers: number;
-  receipts: Receipt[];
+  receipts: Payment[];
+  expenses: Payment[];
   lastSevdeskSync: string | null;
 }
 
-/** Geldeingang auf dem Bankkonto (brutto), gelesen aus SevDesk. */
-export interface Receipt {
+/** Zahlung auf dem Bankkonto, gelesen aus SevDesk; Beträge sind immer positiv. */
+export interface Payment {
   id: string;
   date: string;
   cents: number;
   /** `cents` ohne Umsatzsteuer. */
   netCents: number;
-  payer: string | null;
+  party: string | null;
   purpose: string | null;
   counted: boolean;
 }
@@ -163,6 +164,7 @@ export interface Receipt {
 export interface SyncResult {
   invoices: number;
   receipts: number;
+  expenses: number;
 }
 
 export interface InvoicePosition {

@@ -2,8 +2,9 @@ use super::invoicing::{client_from_keychain, person_name, sv};
 use super::now_utc;
 use crate::commands::settings::{get_raw, put_raw};
 use crate::error::{AppError, AppResult};
-use crate::models::{Receipt, SyncResult};
+use crate::models::{Payment, SyncResult};
 use crate::state::AppState;
+use chrono::NaiveDate;
 use rusqlite::{params, Connection};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -26,13 +27,21 @@ struct InvoiceRow {
     net_cents: i64,
 }
 
-struct ReceiptRow {
+struct PaymentRow {
     id: String,
     date: String,
     cents: i64,
-    payer: Option<String>,
+    /// Nettobetrag aus dem zugehörigen Beleg, nur bei Ausgängen.
+    net_cents: Option<i64>,
+    party: Option<String>,
     purpose: Option<String>,
     counted: bool,
+}
+
+struct Voucher {
+    date: NaiveDate,
+    net_cents: i64,
+    gross_cents: i64,
 }
 
 /// SevDesk liefert Beträge je nach Feld als Zahl oder als String.
@@ -49,20 +58,6 @@ fn day(value: &Value, key: &str) -> Option<String> {
 
 fn net_of(gross_cents: i64) -> i64 {
     (gross_cents as f64 / (1.0 + RECEIPT_TAX_RATE)).round() as i64
-}
-
-fn digit_runs(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|c: char| !c.is_ascii_digit()).filter(|run| !run.is_empty())
-}
-
-/// Früheres Nummernschema „RE-2606001“: Jahr, Monat und dreistellige laufende
-/// Nummer. Das heutige Schema („RE-26061“) füllt nie mit Nullen auf.
-fn has_old_number(purpose: &str) -> bool {
-    digit_runs(purpose).any(|run| {
-        run.len() >= 7
-            && run.as_bytes()[4] == b'0'
-            && matches!(run[2..4].parse::<u32>(), Ok(1..=12))
-    })
 }
 
 fn max_digit_run(text: &str) -> usize {
@@ -119,7 +114,41 @@ fn parse_invoice(value: &Value) -> Option<InvoiceRow> {
     })
 }
 
-fn parse_receipts(accounts: &[Value], transactions: &[Value]) -> Vec<ReceiptRow> {
+/// Zahlungen ans Finanzamt sind Steuern und keine Betriebsausgabe: Die
+/// Umsatzsteuer steckt in den Nettosummen ohnehin nicht drin.
+fn is_tax_payment(party: &str, purpose: &str) -> bool {
+    let text = format!("{party} {purpose}").to_uppercase();
+    ["FINANZAMT", "FINANZKASSE", "STEUERKASSE"].iter().any(|word| text.contains(word))
+}
+
+fn parse_expense_voucher(value: &Value) -> Option<Voucher> {
+    // „C“ sind Ausgabenbelege, „D“ Einnahmen; Status 50 ist ein Entwurf.
+    if sv(value, "creditDebit").as_deref() != Some("C") || sv(value, "status").as_deref() == Some("50") {
+        return None;
+    }
+    Some(Voucher {
+        date: NaiveDate::parse_from_str(&day(value, "voucherDate")?, "%Y-%m-%d").ok()?,
+        net_cents: cents(value, "sumNet")?,
+        gross_cents: cents(value, "sumGross")?,
+    })
+}
+
+/// Nimmt den zeitlich nächsten Beleg mit genau diesem Bruttobetrag heraus.
+/// Jeder Beleg passt so nur zu einer Abbuchung.
+fn take_voucher(vouchers: &mut Vec<Voucher>, paid_on: &str, gross_cents: i64) -> Option<Voucher> {
+    let paid_on = NaiveDate::parse_from_str(paid_on, "%Y-%m-%d").ok()?;
+    let (index, _) = vouchers
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| v.gross_cents == gross_cents)
+        .map(|(index, v)| (index, (paid_on - v.date).num_days()))
+        .filter(|(_, days)| (-14..=60).contains(days))
+        .min_by_key(|(_, days)| days.abs())?;
+    Some(vouchers.swap_remove(index))
+}
+
+/// Ein- und Ausgänge aller Konten; Ausgänge haben negative Beträge.
+fn parse_payments(accounts: &[Value], transactions: &[Value], vouchers: &[Value]) -> Vec<PaymentRow> {
     let online: HashSet<String> = accounts
         .iter()
         .filter(|a| sv(a, "type").as_deref() == Some("online"))
@@ -138,31 +167,53 @@ fn parse_receipts(accounts: &[Value], transactions: &[Value]) -> Vec<ReceiptRow>
         .filter_map(|t| Some((day(t, "valueDate")?, cents(t, "amount")?)))
         .collect();
 
-    transactions
+    let mut rows: Vec<(i64, PaymentRow)> = transactions
         .iter()
         .filter_map(|t| {
             let amount = cents(t, "amount")?;
             let date = day(t, "valueDate")?;
-            if amount <= 0 || (!is_online(t) && on_bank.contains(&(date.clone(), amount))) {
+            if amount == 0 || (!is_online(t) && on_bank.contains(&(date.clone(), amount))) {
                 return None;
             }
             let purpose = sv(t, "paymtPurpose");
             let status = sv(t, "status").and_then(|s| s.parse().ok()).unwrap_or(100);
-            Some(ReceiptRow {
+            let row = PaymentRow {
                 id: sv(t, "id")?,
                 date,
                 cents: amount,
-                payer: sv(t, "payeePayerName"),
-                counted: counts_as_income(status, purpose.as_deref().unwrap_or("")),
+                net_cents: None,
+                party: sv(t, "payeePayerName"),
+                counted: amount > 0 && counts_as_income(status, purpose.as_deref().unwrap_or("")),
                 purpose,
-            })
+            };
+            Some((status, row))
         })
-        .collect()
+        .collect();
+
+    // Zugeordnete Abbuchungen suchen ihren Beleg zuerst, damit ihn keine
+    // zufällig gleich hohe, nicht zugeordnete Abbuchung wegnimmt.
+    let mut vouchers: Vec<Voucher> = vouchers.iter().filter_map(parse_expense_voucher).collect();
+    for assigned in [true, false] {
+        for (status, row) in rows.iter_mut() {
+            let text = |value: &Option<String>| value.clone().unwrap_or_default();
+            if row.cents > 0
+                || (*status >= 200) != assigned
+                || *status == 300
+                || is_tax_payment(&text(&row.party), &text(&row.purpose))
+            {
+                continue;
+            }
+            let voucher = take_voucher(&mut vouchers, &row.date, -row.cents);
+            row.counted = assigned || voucher.is_some();
+            row.net_cents = voucher.map(|v| -v.net_cents);
+        }
+    }
+    rows.into_iter().map(|(_, row)| row).collect()
 }
 
 /// Ersetzt den lokalen Spiegel in einer Transaktion. Von Hand gesetzte
-/// Einordnungen der Eingänge bleiben erhalten.
-fn store(conn: &mut Connection, invoices: &[InvoiceRow], receipts: &[ReceiptRow]) -> AppResult<()> {
+/// Einordnungen der Zahlungen bleiben erhalten.
+fn store(conn: &mut Connection, invoices: &[InvoiceRow], payments: &[PaymentRow]) -> AppResult<()> {
     let tx = conn.transaction()?;
     tx.execute("DELETE FROM sevdesk_invoices", [])?;
     for i in invoices {
@@ -177,24 +228,24 @@ fn store(conn: &mut Connection, invoices: &[InvoiceRow], receipts: &[ReceiptRow]
     let mut manual: Vec<(String, bool)> = Vec::new();
     {
         let mut stmt = tx.prepare(
-            "SELECT sevdesk_id, user_counted FROM sevdesk_receipts WHERE user_counted IS NOT NULL",
+            "SELECT sevdesk_id, user_counted FROM sevdesk_transactions WHERE user_counted IS NOT NULL",
         )?;
         for row in stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))? {
             manual.push(row?);
         }
     }
-    tx.execute("DELETE FROM sevdesk_receipts", [])?;
-    for r in receipts {
+    tx.execute("DELETE FROM sevdesk_transactions", [])?;
+    for p in payments {
         tx.execute(
-            "INSERT INTO sevdesk_receipts
-                (sevdesk_id, value_date, amount_cents, payer, purpose, auto_counted)
-             VALUES (?1,?2,?3,?4,?5,?6)",
-            params![r.id, r.date, r.cents, r.payer, r.purpose, r.counted],
+            "INSERT INTO sevdesk_transactions
+                (sevdesk_id, value_date, amount_cents, net_cents, party, purpose, auto_counted)
+             VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            params![p.id, p.date, p.cents, p.net_cents, p.party, p.purpose, p.counted],
         )?;
     }
     for (id, counted) in manual {
         tx.execute(
-            "UPDATE sevdesk_receipts SET user_counted = ?2 WHERE sevdesk_id = ?1",
+            "UPDATE sevdesk_transactions SET user_counted = ?2 WHERE sevdesk_id = ?1",
             params![id, counted],
         )?;
     }
@@ -207,89 +258,69 @@ pub fn last_sync(conn: &Connection) -> AppResult<Option<String>> {
     get_raw(conn, LAST_SYNC_KEY)
 }
 
-pub fn list_receipts(conn: &Connection) -> AppResult<Vec<Receipt>> {
+pub fn list_receipts(conn: &Connection) -> AppResult<Vec<Payment>> {
+    list_payments(conn, 1)
+}
+
+/// Ausgänge mit positiven Beträgen.
+pub fn list_expenses(conn: &Connection) -> AppResult<Vec<Payment>> {
+    list_payments(conn, -1)
+}
+
+fn list_payments(conn: &Connection, sign: i64) -> AppResult<Vec<Payment>> {
     let mut stmt = conn.prepare(
-        "SELECT sevdesk_id, value_date, amount_cents, payer, purpose,
+        "SELECT sevdesk_id, value_date, amount_cents * ?1, net_cents * ?1, party, purpose,
                 COALESCE(user_counted, auto_counted)
-           FROM sevdesk_receipts ORDER BY value_date DESC, sevdesk_id DESC",
+           FROM sevdesk_transactions WHERE amount_cents * ?1 > 0
+          ORDER BY value_date DESC, sevdesk_id DESC",
     )?;
-    let rows = stmt.query_map([], |r| {
-        Ok(Receipt {
+    let rows = stmt.query_map([sign], |r| {
+        let cents: i64 = r.get(2)?;
+        let net: Option<i64> = r.get(3)?;
+        Ok(Payment {
             id: r.get(0)?,
             date: r.get(1)?,
-            cents: r.get(2)?,
-            net_cents: net_of(r.get(2)?),
-            payer: r.get(3)?,
-            purpose: r.get(4)?,
-            counted: r.get(5)?,
+            cents,
+            // Vorsteuer mindert eine Ausgabe nur, wenn ein Beleg sie ausweist.
+            net_cents: net.unwrap_or(if sign > 0 { net_of(cents) } else { cents }),
+            party: r.get(4)?,
+            purpose: r.get(5)?,
+            counted: r.get(6)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// Nettoumsatz aus der Zeit, bevor Rechnungen in SevDesk geschrieben wurden:
-/// Eingänge, deren Rechnung der Abgleich nicht kennt, als (Zahlungsmonat, Cent).
-/// Erkannt am Zahlungsdatum vor der ersten Rechnung oder am alten Nummernschema.
-/// Andere unbekannte Nummern (Zahlendreher, Doppelzahlung) sind kein Umsatz.
-pub fn legacy_revenue(conn: &Connection) -> AppResult<Vec<(String, i64)>> {
-    let first: Option<String> =
-        conn.query_row("SELECT MIN(invoice_date) FROM sevdesk_invoices", [], |r| r.get(0))?;
-    let Some(first) = first else {
-        return Ok(Vec::new());
-    };
-    let mut stmt = conn.prepare(
-        "SELECT invoice_number FROM sevdesk_invoices WHERE invoice_number IS NOT NULL
-         UNION SELECT invoice_number FROM invoices WHERE invoice_number IS NOT NULL",
-    )?;
-    let known = stmt
-        .query_map([], |r| r.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?
-        .iter()
-        .map(|number| number.chars().filter(char::is_ascii_digit).collect::<String>())
-        .filter(|digits| digits.len() >= 4)
-        .collect::<Vec<_>>();
-
-    Ok(list_receipts(conn)?
-        .into_iter()
-        .filter(|receipt| {
-            let purpose = receipt.purpose.as_deref().unwrap_or("");
-            // Banken hängen Text teils ohne Leerzeichen an die Nummer an.
-            let is_known = digit_runs(purpose)
-                .any(|run| known.iter().any(|number| run.starts_with(number.as_str())));
-            receipt.counted && !is_known && (receipt.date < first || has_old_number(purpose))
-        })
-        .map(|receipt| (receipt.date[..7].to_string(), receipt.net_cents))
-        .collect())
-}
-
-/// Holt alle Rechnungen und Zahlungseingänge aus SevDesk. Nur lesend.
+/// Holt alle Rechnungen, Ein- und Ausgänge aus SevDesk. Nur lesend.
 #[tauri::command]
 pub async fn sync_sevdesk_history(state: State<'_, AppState>) -> AppResult<SyncResult> {
     let client = client_from_keychain()?;
     let invoices = client.get_all("/Invoice", &[("embed", "contact")]).await?;
     let accounts = client.get_all("/CheckAccount", &[]).await?;
     let transactions = client.get_all("/CheckAccountTransaction", &[]).await?;
+    let vouchers = client.get_all("/Voucher", &[]).await?;
 
     let invoices: Vec<InvoiceRow> = invoices.iter().filter_map(parse_invoice).collect();
-    let receipts = parse_receipts(&accounts, &transactions);
+    let payments = parse_payments(&accounts, &transactions, &vouchers);
 
     let mut conn = state.db.lock()?;
-    store(&mut conn, &invoices, &receipts)?;
+    store(&mut conn, &invoices, &payments)?;
     Ok(SyncResult {
         invoices: invoices.len(),
-        receipts: receipts.len(),
+        receipts: payments.iter().filter(|p| p.cents > 0).count(),
+        expenses: payments.iter().filter(|p| p.cents < 0).count(),
     })
 }
 
 #[tauri::command]
-pub fn set_receipt_counted(state: State<'_, AppState>, id: String, counted: bool) -> AppResult<()> {
+pub fn set_payment_counted(state: State<'_, AppState>, id: String, counted: bool) -> AppResult<()> {
     let conn = state.db.lock()?;
     let changed = conn.execute(
-        "UPDATE sevdesk_receipts SET user_counted = ?2 WHERE sevdesk_id = ?1",
+        "UPDATE sevdesk_transactions SET user_counted = ?2 WHERE sevdesk_id = ?1",
         params![id, counted],
     )?;
     if changed == 0 {
-        return Err(AppError::NotFound("Dieser Eingang existiert nicht mehr".into()));
+        return Err(AppError::NotFound("Diese Zahlung existiert nicht mehr".into()));
     }
     Ok(())
 }
@@ -318,13 +349,13 @@ mod tests {
     }
 
     #[test]
-    fn nur_eingaenge_und_keine_doppelten_aus_offline_konten() {
+    fn keine_doppelten_aus_offline_konten() {
         let accounts = [json!({"id":"1","type":"online"}), json!({"id":"2","type":"offline"})];
         let tx = |id: &str, account: &str, amount: Value, status: &str, purpose: &str| {
             json!({"id": id, "checkAccount": {"id": account}, "amount": amount, "status": status,
                    "valueDate": "2026-07-21T00:00:00+02:00", "paymtPurpose": purpose})
         };
-        let rows = parse_receipts(
+        let rows = parse_payments(
             &accounts,
             &[
                 tx("a", "1", json!("476"), "100", "RE-2607002"),
@@ -334,13 +365,73 @@ mod tests {
                 tx("e", "1", json!("6.13"), "100", ""),
                 tx("f", "1", json!("80"), "300", "RE-2607002"),
             ],
+            &[],
         );
         let got: Vec<_> = rows.iter().map(|r| (r.id.as_str(), r.cents, r.counted)).collect();
         assert_eq!(
             got,
-            [("a", 47600, true), ("c", 5050, true), ("e", 613, false), ("f", 8000, false)]
+            [
+                ("a", 47600, true),
+                ("c", 5050, true),
+                ("d", -2000, false),
+                ("e", 613, false),
+                ("f", 8000, false)
+            ]
         );
         assert_eq!(rows[0].date, "2026-07-21");
+    }
+
+    #[test]
+    fn ausgaenge_zaehlen_mit_zuordnung_oder_beleg() {
+        let tx = |id: &str, amount: &str, status: &str, party: &str| {
+            json!({"id": id, "checkAccount": {"id": "1"}, "amount": amount, "status": status,
+                   "valueDate": "2026-12-10T00:00:00+01:00", "payeePayerName": party})
+        };
+        let voucher = |kind: &str, status: &str, date: &str, net: &str, gross: &str| {
+            json!({"creditDebit": kind, "status": status, "voucherDate": date,
+                   "sumNet": net, "sumGross": gross})
+        };
+        let rows = parse_payments(
+            &[json!({"id":"1","type":"online"})],
+            &[
+                tx("gleich hoch, ohne Zuordnung", "-119", "100", "Laden"),
+                tx("zugeordnet", "-119", "400", "Hoster"),
+                tx("zugeordnet ohne Beleg", "-50", "400", "Werkzeug"),
+                tx("nur Beleg", "-23.80", "100", "Software"),
+                tx("Beleg zu alt", "-10", "100", "Kiosk"),
+                tx("Entwurf", "-11", "100", "Kiosk"),
+                tx("Einnahmebeleg", "-12", "100", "Kiosk"),
+                tx("privat", "-30", "300", "Hugo"),
+                tx("Steuer", "-400", "400", "Finanzamt Musterstadt"),
+            ],
+            &[
+                voucher("C", "1000", "2026-12-08", "100", "119"),
+                voucher("C", "100", "2026-12-01", "20", "23.8"),
+                voucher("C", "1000", "2026-08-01", "8.40", "10"),
+                voucher("C", "50", "2026-12-10", "9.24", "11"),
+                voucher("D", "1000", "2026-12-10", "10.08", "12"),
+            ],
+        );
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&mut conn).unwrap();
+        store(&mut conn, &[], &rows).unwrap();
+        assert!(list_receipts(&conn).unwrap().is_empty());
+        let expenses = list_expenses(&conn).unwrap();
+        assert_eq!(expenses.len(), 9, "nicht gezählte bleiben in der Liste");
+        let mut counted: Vec<_> = expenses
+            .iter()
+            .filter(|p| p.counted)
+            .map(|p| (p.id.as_str(), p.cents, p.net_cents))
+            .collect();
+        counted.sort();
+        assert_eq!(
+            counted,
+            [
+                ("nur Beleg", 2_380, 2_000),
+                ("zugeordnet", 11_900, 10_000),
+                ("zugeordnet ohne Beleg", 5_000, 5_000),
+            ]
+        );
     }
 
     #[test]
@@ -359,57 +450,20 @@ mod tests {
     }
 
     #[test]
-    fn alte_zahlungen_zaehlen_als_umsatz_aber_zahlendreher_nicht() {
-        let mut conn = Connection::open_in_memory().unwrap();
-        crate::db::migrations::run(&mut conn).unwrap();
-        let invoice = InvoiceRow {
-            id: "1".into(),
-            contact_id: None,
-            contact_name: None,
-            number: Some("RE-26073".into()),
-            status: "1000".into(),
-            date: "2026-07-28".into(),
-            net_cents: 35_000,
-        };
-        let row = |id: &str, date: &str, purpose: &str, counted: bool| ReceiptRow {
-            id: id.into(),
-            date: date.into(),
-            cents: 11_900,
-            payer: None,
-            purpose: Some(purpose.into()),
-            counted,
-        };
-        store(
-            &mut conn,
-            &[invoice],
-            &[
-                row("a", "2026-05-14", "RE-2605002", true),
-                row("b", "2026-05-15", "Fehlüberweisung", false),
-                row("c", "2026-07-31", "RE 26073", true),
-                row("d", "2026-08-19", "Rechnungsnr.: RE-2606001", true),
-                row("e", "2026-09-03", "RE-26901", true),
-            ],
-        )
-        .unwrap();
-        let mut got = legacy_revenue(&conn).unwrap();
-        got.sort();
-        assert_eq!(got, [("2026-05".to_string(), 10_000), ("2026-08".to_string(), 10_000)]);
-    }
-
-    #[test]
     fn manuelle_einordnung_uebersteht_den_abgleich() {
         let mut conn = Connection::open_in_memory().unwrap();
         crate::db::migrations::run(&mut conn).unwrap();
-        let row = || ReceiptRow {
+        let row = || PaymentRow {
             id: "7".into(),
             date: "2026-04-28".into(),
             cents: 100,
-            payer: None,
+            net_cents: None,
+            party: None,
             purpose: None,
             counted: true,
         };
         store(&mut conn, &[], &[row()]).unwrap();
-        conn.execute("UPDATE sevdesk_receipts SET user_counted = 0", []).unwrap();
+        conn.execute("UPDATE sevdesk_transactions SET user_counted = 0", []).unwrap();
         store(&mut conn, &[], &[row()]).unwrap();
         let list = list_receipts(&conn).unwrap();
         assert_eq!(list.len(), 1);

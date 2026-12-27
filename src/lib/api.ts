@@ -115,8 +115,8 @@ export const api = {
   customerRevenue: (customerId: number) =>
     call<MonthBucket[]>("get_customer_revenue", { customerId }),
   syncSevdeskHistory: () => call<SyncResult>("sync_sevdesk_history"),
-  setReceiptCounted: (id: string, counted: boolean) =>
-    call<void>("set_receipt_counted", { id, counted }),
+  setPaymentCounted: (id: string, counted: boolean) =>
+    call<void>("set_payment_counted", { id, counted }),
   exportCsv: (path: string, filter: TimeEntryFilter) =>
     call<number>("export_time_entries_csv", { path, filter }),
 

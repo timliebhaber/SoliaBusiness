@@ -14,7 +14,7 @@ import type { Dashboard } from "../lib/types";
 import type { Route } from "../lib/routes";
 import { Badge, Button, EmptyState, Notice } from "../components/ui";
 import { Bars, CardHead, monthDate } from "../components/Bars";
-import { ReceiptCards } from "../components/ReceiptCards";
+import { lastMonths, monthTotals, PaymentCards } from "../components/PaymentCards";
 import { IconInbox, IconInfo } from "../components/icons";
 
 const METER_TONES = ["green", "", "pink", "orange"] as const;
@@ -31,7 +31,9 @@ function shortDay(isoDate: string): string {
   return date.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" });
 }
 
-function MonthBars({ data }: { data: Dashboard["last12Months"] }) {
+type ProfitMonth = { month: string; income: number; expenses: number; cents: number };
+
+function ProfitBars({ data }: { data: ProfitMonth[] }) {
   const items = data.map((m) => {
     const date = monthDate(m.month);
     return {
@@ -40,13 +42,10 @@ function MonthBars({ data }: { data: Dashboard["last12Months"] }) {
       value: m.cents,
       tip: (
         <>
-          <strong>{formatCents(m.cents)}</strong> netto
+          <strong>{formatCents(m.cents)}</strong>
           <span className="sep">|</span>
           {date.toLocaleDateString("de-DE", { month: "long", year: "numeric" })}
-          {m.invoices > 0 ? ` · ${m.invoices} ${m.invoices === 1 ? "Rechnung" : "Rechnungen"}` : ""}
-          {m.legacyPayments > 0
-            ? ` · ${m.legacyPayments} ${m.legacyPayments === 1 ? "ältere Zahlung" : "ältere Zahlungen"}`
-            : ""}
+          {` · ${formatCents(m.income)} ein, ${formatCents(m.expenses)} aus`}
         </>
       ),
     };
@@ -147,7 +146,7 @@ export function DashboardView({ onNavigate }: { onNavigate: (route: Route) => vo
         if (!automatic) {
           toast.success(
             "SevDesk abgeglichen",
-            `${result.invoices} Rechnungen und ${result.receipts} Eingänge gelesen.`,
+            `${result.invoices} Rechnungen, ${result.receipts} Eingänge und ${result.expenses} Ausgänge gelesen.`,
           );
         }
       } catch (error) {
@@ -183,9 +182,16 @@ export function DashboardView({ onNavigate }: { onNavigate: (route: Route) => vo
     };
   }, [data]);
 
-  const revenue = useMemo(() => {
-    const months = data?.last12Months ?? [];
+  const profit = useMemo(() => {
+    const income = monthTotals(data?.receipts ?? []);
+    const expenses = monthTotals(data?.expenses ?? []);
+    const months = lastMonths().map((month): ProfitMonth => {
+      const inCents = income.get(month)?.cents ?? 0;
+      const outCents = expenses.get(month)?.cents ?? 0;
+      return { month, income: inCents, expenses: outCents, cents: inCents - outCents };
+    });
     return {
+      months,
       thisMonth: months.at(-1)?.cents ?? 0,
       lastMonth: months.at(-2)?.cents ?? 0,
       total: months.reduce((sum, m) => sum + m.cents, 0),
@@ -236,28 +242,24 @@ export function DashboardView({ onNavigate }: { onNavigate: (route: Route) => vo
             ) : null}
 
             <div className="dash-grid">
-              {/* Umsatz je Monat */}
+              {/* Profit je Monat: Eingänge minus Ausgänge, netto */}
               <div className="card span-2">
-                <CardHead
-                  title="Umsatz"
-                  action="Zu den Rechnungen"
-                  onAction={() => onNavigate({ name: "invoices" })}
-                />
+                <CardHead title="Profit" />
                 <div className="kpi-cols">
                   <div className="kpi strong">
                     <div className="label">Dieser Monat</div>
-                    <div className="value">{formatCents(revenue.thisMonth)}</div>
+                    <div className="value">{formatCents(profit.thisMonth)}</div>
                   </div>
                   <div className="kpi">
                     <div className="label">Vormonat</div>
-                    <div className="value">{formatCents(revenue.lastMonth)}</div>
+                    <div className="value">{formatCents(profit.lastMonth)}</div>
                   </div>
                   <div className="kpi">
                     <div className="label">Letzte 12 Monate</div>
-                    <div className="value">{formatCents(revenue.total)}</div>
+                    <div className="value">{formatCents(profit.total)}</div>
                   </div>
                 </div>
-                <MonthBars data={data.last12Months} />
+                <ProfitBars data={profit.months} />
               </div>
 
               {/* Unabgerechnet */}
@@ -272,15 +274,18 @@ export function DashboardView({ onNavigate }: { onNavigate: (route: Route) => vo
                   <span className="delta">{formatDuration(data.unbilledMinutes)}</span>
                 </div>
                 <div className="divider" />
-                {data.byCustomerUnbilled.length === 0 ? (
-                  <div className="muted-text">Alles abgerechnet.</div>
+                {data.customers.length === 0 ? (
+                  <div className="muted-text">Keine offenen Schätzungen oder Zeiten.</div>
                 ) : (
                   <div className="stack" style={{ gap: 18 }}>
-                    {data.byCustomerUnbilled.slice(0, 4).map((bucket, index) => {
-                      // Ganzer Balken = gesamte Zeit des Kunden, Füllung = davon abgerechnet.
-                      const billed = bucket.totalMinutes - bucket.minutes;
-                      const share =
-                        bucket.totalMinutes > 0 ? (billed / bucket.totalMinutes) * 100 : 0;
+                    {data.customers.slice(0, 4).map((bucket, index) => {
+                      // Ganzer Balken = geschätzte Zeit laufender Aufgaben, Füllung = erfasst.
+                      const estimated = bucket.estimatedMinutes > 0;
+                      const share = estimated
+                        ? (bucket.trackedMinutes / bucket.estimatedMinutes) * 100
+                        : 0;
+                      const tone =
+                        share > 100 ? "danger" : METER_TONES[index % METER_TONES.length];
                       return (
                         <button
                           key={bucket.customerId}
@@ -296,22 +301,27 @@ export function DashboardView({ onNavigate }: { onNavigate: (route: Route) => vo
                         >
                           <div className="legend-row">
                             <span className="name truncate">{bucket.customerName}</span>
-                            <span className="amount">
-                              {bucket.cents > 0
-                                ? formatCents(bucket.cents)
-                                : formatDuration(bucket.minutes)}
+                            <span className="amount" title="Verdienst in diesem Monat">
+                              {bucket.monthCents != null
+                                ? formatCents(bucket.monthCents)
+                                : formatDuration(bucket.monthMinutes)}
                             </span>
                           </div>
-                          <div
-                            className={`meter exact ${METER_TONES[index % METER_TONES.length]}`}
-                          >
-                            <span style={{ width: `${share}%` }} />
+                          <div className={`meter exact ${tone}`}>
+                            <span style={{ width: `${Math.min(100, share)}%` }} />
                           </div>
                           <div className="meter-caption">
-                            <span>{formatShare(share)} abgerechnet</span>
-                            <span>
-                              {formatDuration(billed)} von {formatDuration(bucket.totalMinutes)}
-                            </span>
+                            {estimated ? (
+                              <>
+                                <span>{formatShare(share)} der Schätzung</span>
+                                <span>
+                                  {formatDuration(bucket.trackedMinutes)} von{" "}
+                                  {formatDuration(bucket.estimatedMinutes)}
+                                </span>
+                              </>
+                            ) : (
+                              <span>Keine laufende Schätzung</span>
+                            )}
                           </div>
                         </button>
                       );
@@ -320,7 +330,8 @@ export function DashboardView({ onNavigate }: { onNavigate: (route: Route) => vo
                 )}
               </div>
 
-              <ReceiptCards receipts={data.receipts} synced={lastSync !== null} />
+              <PaymentCards kind="in" payments={data.receipts} synced={lastSync !== null} />
+              <PaymentCards kind="out" payments={data.expenses} synced={lastSync !== null} />
 
               {/* Überfällig */}
               <div className="card">

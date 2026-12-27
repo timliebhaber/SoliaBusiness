@@ -117,6 +117,16 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX idx_sevdesk_receipts_date ON sevdesk_receipts(value_date);
     "#,
+    // 5 — Auch Ausgänge spiegeln (negative Beträge); der nächste Start gleicht neu ab
+    r#"
+    ALTER TABLE sevdesk_receipts RENAME TO sevdesk_transactions;
+    ALTER TABLE sevdesk_transactions RENAME COLUMN payer TO party;
+    -- Nettobetrag laut Beleg, nur bei Ausgängen bekannt.
+    ALTER TABLE sevdesk_transactions ADD COLUMN net_cents INTEGER;
+    DROP INDEX idx_sevdesk_receipts_date;
+    CREATE INDEX idx_sevdesk_transactions_date ON sevdesk_transactions(value_date);
+    DELETE FROM settings WHERE key = 'sevdesk.last_history_sync';
+    "#,
 ];
 
 pub fn run(conn: &mut Connection) -> AppResult<()> {

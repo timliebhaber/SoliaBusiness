@@ -179,8 +179,6 @@ pub struct MonthBucket {
     pub month: String,
     pub cents: i64,
     pub invoices: i64,
-    /// Zahlungen zu Rechnungen, die der Abgleich nicht kennt; in `cents` enthalten.
-    pub legacy_payments: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -188,11 +186,14 @@ pub struct MonthBucket {
 pub struct CustomerBucket {
     pub customer_id: i64,
     pub customer_name: String,
-    /// Unabgerechnete Minuten.
-    pub minutes: i64,
-    /// Alle erfassten Minuten, abgerechnete eingeschlossen.
-    pub total_minutes: i64,
-    pub cents: i64,
+    pub unbilled_minutes: i64,
+    /// In diesem Monat erfasst, abgerechnete Zeit eingeschlossen.
+    pub month_minutes: i64,
+    /// Verdienst dieses Monats; `None` ohne Stundensatz.
+    pub month_cents: Option<i64>,
+    /// Summe der Schätzungen laufender Aufgaben und die Zeit darauf.
+    pub estimated_minutes: i64,
+    pub tracked_minutes: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -219,27 +220,26 @@ pub struct Dashboard {
     pub open_tasks: i64,
     pub overdue: Vec<OverdueTask>,
     pub last_14_days: Vec<DayBucket>,
-    /// Die letzten zwölf Monate lückenlos, ältester zuerst.
-    pub last_12_months: Vec<MonthBucket>,
-    pub by_customer_unbilled: Vec<CustomerBucket>,
+    pub customers: Vec<CustomerBucket>,
     pub active_customers: i64,
     /// Alle aus SevDesk gelesenen Zahlungseingänge, neueste zuerst.
-    pub receipts: Vec<Receipt>,
+    pub receipts: Vec<Payment>,
+    pub expenses: Vec<Payment>,
     pub last_sevdesk_sync: Option<String>,
 }
 
 /// Geldeingang auf dem Bankkonto (brutto), gelesen aus SevDesk.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Receipt {
+pub struct Payment {
     pub id: String,
     pub date: String,
     pub cents: i64,
     /// `cents` ohne Umsatzsteuer.
     pub net_cents: i64,
-    pub payer: Option<String>,
+    pub party: Option<String>,
     pub purpose: Option<String>,
-    /// Zählt als Einnahme — sonst z. B. Erstattung oder Privatüberweisung.
+    /// Zählt als Einnahme oder Betriebsausgabe — sonst z. B. privat.
     pub counted: bool,
 }
 
@@ -248,6 +248,7 @@ pub struct Receipt {
 pub struct SyncResult {
     pub invoices: usize,
     pub receipts: usize,
+    pub expenses: usize,
 }
 
 // ---------------------------------------------------------- Rechnungslauf

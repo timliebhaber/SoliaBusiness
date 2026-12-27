@@ -1049,6 +1049,23 @@ p {
 
 /* Schraffierte Säulen; die hervorgehobene Säule ist voll eingefärbt. */
 .bars {
+  --bar-fill: linear-gradient(180deg, #2e5bff 0%, #3d8bff 55%, rgba(110, 160, 255, 0.35) 100%);
+  --bar-solid: var(--accent-grad);
+  --bar-cap: linear-gradient(180deg, #8fb8ff, #4a7cff);
+  --bar-glow: rgba(36, 88, 234, 0.7);
+  --bar-soft: var(--accent-soft);
+}
+
+.bars.red,
+.bar.negative {
+  --bar-fill: linear-gradient(180deg, #e0322a 0%, #ff5a4d 55%, rgba(255, 130, 120, 0.35) 100%);
+  --bar-solid: linear-gradient(160deg, #ff7a6e 0%, #e0322a 55%, #b81e2c 100%);
+  --bar-cap: linear-gradient(180deg, #ffb0a8, #f0483d);
+  --bar-glow: rgba(210, 58, 48, 0.7);
+  --bar-soft: var(--danger-soft);
+}
+
+.bars {
   position: relative;
   display: flex;
   align-items: stretch;
@@ -1072,7 +1089,7 @@ p {
 }
 
 .bar-col.active {
-  background: linear-gradient(180deg, transparent 0%, var(--accent-soft) 100%);
+  background: linear-gradient(180deg, transparent 0%, var(--bar-soft) 100%);
 }
 
 .bar {
@@ -1085,7 +1102,7 @@ p {
       rgba(255, 255, 255, 0) 0 5px,
       rgba(255, 255, 255, 0.75) 5px 7px
     ),
-    linear-gradient(180deg, #2e5bff 0%, #3d8bff 55%, rgba(110, 160, 255, 0.35) 100%);
+    var(--bar-fill);
   transition: height 360ms var(--ease);
 }
 
@@ -1094,8 +1111,26 @@ p {
 }
 
 .bar-col.active .bar:not(.zero) {
-  background: var(--accent-grad);
-  box-shadow: 0 10px 24px -10px rgba(36, 88, 234, 0.7);
+  background: var(--bar-solid);
+  box-shadow: 0 10px 24px -10px var(--bar-glow);
+}
+
+/* Verluste hängen unter der Nulllinie */
+.bar-below {
+  width: 100%;
+  display: flex;
+  flex: none;
+  justify-content: center;
+  align-items: flex-start;
+  border-top: 1px solid var(--line-strong);
+}
+
+.bar.negative {
+  border-radius: 0 0 4px 4px;
+}
+
+.bar.negative::before {
+  display: none;
 }
 
 /* Kleine Kappe über jeder Säule wie in der Vorlage */
@@ -1108,8 +1143,8 @@ p {
   height: 5px;
   margin-left: -11px;
   border-radius: 999px;
-  background: linear-gradient(180deg, #8fb8ff, #4a7cff);
-  box-shadow: 0 1px 2px rgba(36, 88, 234, 0.35);
+  background: var(--bar-cap);
+  box-shadow: 0 1px 2px var(--bar-glow);
 }
 
 .bar-label {
@@ -1296,6 +1331,9 @@ p {
 }
 .meter.orange {
   --meter-color: var(--running);
+}
+.meter.danger {
+  --meter-color: var(--danger);
 }
 
 /* Farbige Hinweiskarte */

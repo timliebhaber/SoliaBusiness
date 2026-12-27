@@ -138,7 +138,7 @@ pub fn run() {
             commands::dashboard::get_dashboard,
             commands::dashboard::get_customer_revenue,
             commands::income::sync_sevdesk_history,
-            commands::income::set_receipt_counted,
+            commands::income::set_payment_counted,
             commands::settings::get_settings,
             commands::settings::save_settings,
             commands::settings::set_sevdesk_token,
