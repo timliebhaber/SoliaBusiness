@@ -218,6 +218,29 @@ pub struct Dashboard {
     pub last_12_months: Vec<MonthBucket>,
     pub by_customer_unbilled: Vec<CustomerBucket>,
     pub active_customers: i64,
+    /// Alle aus SevDesk gelesenen Zahlungseingänge, neueste zuerst.
+    pub receipts: Vec<Receipt>,
+    pub last_sevdesk_sync: Option<String>,
+}
+
+/// Geldeingang auf dem Bankkonto (brutto), gelesen aus SevDesk.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Receipt {
+    pub id: String,
+    pub date: String,
+    pub cents: i64,
+    pub payer: Option<String>,
+    pub purpose: Option<String>,
+    /// Zählt als Einnahme — sonst z. B. Erstattung oder Privatüberweisung.
+    pub counted: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncResult {
+    pub invoices: usize,
+    pub receipts: usize,
 }
 
 // ---------------------------------------------------------- Rechnungslauf
@@ -278,13 +301,14 @@ pub struct InvoiceResult {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InvoiceRecord {
-    pub id: i64,
-    pub customer_id: i64,
+    /// Lokale ID bzw. „sevdesk-…“ für Rechnungen, die nur in SevDesk existieren.
+    pub id: String,
     pub customer_name: String,
     pub sevdesk_invoice_id: Option<String>,
     pub invoice_number: Option<String>,
     pub net_total_cents: i64,
-    pub minutes: i64,
+    /// Nur bei Rechnungen bekannt, die aus dieser App stammen.
+    pub minutes: Option<i64>,
     pub status: String,
     pub created_at: String,
 }

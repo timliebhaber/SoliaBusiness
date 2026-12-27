@@ -160,6 +160,25 @@ impl SevDesk {
         self.decode(response).await
     }
 
+    /// Liest eine Liste vollständig, Seite für Seite.
+    pub async fn get_all(&self, path: &str, query: &[(&str, &str)]) -> AppResult<Vec<Value>> {
+        const PAGE: usize = 1000;
+        let limit = PAGE.to_string();
+        let mut out: Vec<Value> = Vec::new();
+        loop {
+            let offset = out.len().to_string();
+            let mut page_query = query.to_vec();
+            page_query.push(("limit", &limit));
+            page_query.push(("offset", &offset));
+            let page: Vec<Value> = self.get(path, &page_query).await?;
+            let count = page.len();
+            out.extend(page);
+            if count < PAGE {
+                return Ok(out);
+            }
+        }
+    }
+
     pub async fn post<T: DeserializeOwned>(&self, path: &str, body: &Value) -> AppResult<T> {
         let response = self
             .send(

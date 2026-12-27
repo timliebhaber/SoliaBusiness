@@ -1,6 +1,7 @@
 pub mod customers;
 pub mod dashboard;
 pub mod export;
+pub mod income;
 pub mod invoicing;
 pub mod settings;
 pub mod tasks;

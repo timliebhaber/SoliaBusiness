@@ -230,22 +230,29 @@ pub fn invoice_preview(
 pub fn list_invoices(state: State<'_, AppState>) -> AppResult<Vec<InvoiceRecord>> {
     let conn = state.db.lock()?;
     let mut stmt = conn.prepare(
-        "SELECT i.id, i.customer_id, c.name, i.sevdesk_invoice_id, i.invoice_number,
-                i.net_total_cents, i.minutes, i.status, i.created_at
+        "SELECT CAST(i.id AS TEXT), c.name, i.sevdesk_invoice_id,
+                COALESCE(i.invoice_number, s.invoice_number),
+                COALESCE(s.net_cents, i.net_total_cents), i.minutes,
+                COALESCE(s.status, i.status), i.created_at AS at
            FROM invoices i JOIN customers c ON c.id = i.customer_id
-          ORDER BY i.created_at DESC LIMIT 100",
+           LEFT JOIN sevdesk_invoices s ON s.sevdesk_id = i.sevdesk_invoice_id
+         UNION ALL
+         SELECT 'sevdesk-' || s.sevdesk_id, COALESCE(s.contact_name, '—'), s.sevdesk_id,
+                s.invoice_number, s.net_cents, NULL, s.status, s.invoice_date
+           FROM sevdesk_invoices s
+          WHERE NOT EXISTS (SELECT 1 FROM invoices i WHERE i.sevdesk_invoice_id = s.sevdesk_id)
+          ORDER BY at DESC LIMIT 200",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok(InvoiceRecord {
             id: r.get(0)?,
-            customer_id: r.get(1)?,
-            customer_name: r.get(2)?,
-            sevdesk_invoice_id: r.get(3)?,
-            invoice_number: r.get(4)?,
-            net_total_cents: r.get(5)?,
-            minutes: r.get(6)?,
-            status: r.get(7)?,
-            created_at: r.get(8)?,
+            customer_name: r.get(1)?,
+            sevdesk_invoice_id: r.get(2)?,
+            invoice_number: r.get(3)?,
+            net_total_cents: r.get(4)?,
+            minutes: r.get(5)?,
+            status: r.get(6)?,
+            created_at: r.get(7)?,
         })
     })?;
     let mut out = Vec::new();
@@ -289,7 +296,7 @@ struct Meta {
 }
 
 /// Liest ein Feld als String, egal ob SevDesk es als Zahl oder String liefert.
-fn sv(value: &Value, key: &str) -> Option<String> {
+pub(super) fn sv(value: &Value, key: &str) -> Option<String> {
     match value.get(key)? {
         Value::String(s) if !s.is_empty() => Some(s.clone()),
         Value::Number(n) => Some(n.to_string()),
@@ -297,7 +304,7 @@ fn sv(value: &Value, key: &str) -> Option<String> {
     }
 }
 
-fn client_from_keychain() -> AppResult<SevDesk> {
+pub(super) fn client_from_keychain() -> AppResult<SevDesk> {
     SevDesk::new(keychain::read_token()?)
 }
 
@@ -568,7 +575,7 @@ struct Recipient {
     complete: bool,
 }
 
-fn person_name(contact: &Value) -> Option<String> {
+pub(super) fn person_name(contact: &Value) -> Option<String> {
     match (sv(contact, "surename"), sv(contact, "familyname")) {
         (Some(a), Some(b)) => Some(format!("{a} {b}")),
         (Some(a), None) => Some(a),

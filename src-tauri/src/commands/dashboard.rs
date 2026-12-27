@@ -162,11 +162,14 @@ pub fn get_dashboard(state: State<'_, AppState>) -> AppResult<Dashboard> {
         last_12_months,
         by_customer_unbilled,
         active_customers,
+        receipts: crate::commands::income::list_receipts(&conn)?,
+        last_sevdesk_sync: crate::commands::income::last_sync(&conn)?,
     })
 }
 
 /// Netto-Rechnungssummen der letzten zwölf Monate, lückenlos — wahlweise für
-/// alle Kunden oder nur für einen.
+/// alle Kunden oder nur für einen. Maßgeblich ist der Stand aus SevDesk; lokale
+/// Rechnungen zählen nur, solange der Abgleich sie noch nicht kennt.
 fn month_buckets(
     conn: &Connection,
     customer_id: Option<i64>,
@@ -180,11 +183,24 @@ fn month_buckets(
         })
         .collect();
     let mut stmt = conn.prepare(
-        "SELECT strftime('%Y-%m', created_at, 'localtime') AS m,
-                COALESCE(SUM(net_total_cents),0), COUNT(*)
-           FROM invoices
-          WHERE strftime('%Y-%m', created_at, 'localtime') >= ?1
-            AND (?2 IS NULL OR customer_id = ?2)
+        "WITH merged AS (
+            SELECT substr(s.invoice_date, 1, 7) AS m, s.net_cents AS cents,
+                   COALESCE(
+                       (SELECT i.customer_id FROM invoices i
+                         WHERE i.sevdesk_invoice_id = s.sevdesk_id LIMIT 1),
+                       (SELECT c.id FROM customers c
+                         WHERE c.sevdesk_contact_id = s.contact_id LIMIT 1)
+                   ) AS customer_id
+              FROM sevdesk_invoices s
+            UNION ALL
+            SELECT strftime('%Y-%m', i.created_at, 'localtime'), i.net_total_cents, i.customer_id
+              FROM invoices i
+             WHERE NOT EXISTS (SELECT 1 FROM sevdesk_invoices s
+                                WHERE s.sevdesk_id = i.sevdesk_invoice_id)
+         )
+         SELECT m, COALESCE(SUM(cents),0), COUNT(*)
+           FROM merged
+          WHERE m >= ?1 AND (?2 IS NULL OR customer_id = ?2)
           GROUP BY m",
     )?;
     let mut found: HashMap<String, (i64, i64)> = HashMap::new();

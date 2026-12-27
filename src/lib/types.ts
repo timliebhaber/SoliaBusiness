@@ -139,6 +139,23 @@ export interface Dashboard {
   last12Months: MonthBucket[];
   byCustomerUnbilled: CustomerBucket[];
   activeCustomers: number;
+  receipts: Receipt[];
+  lastSevdeskSync: string | null;
+}
+
+/** Geldeingang auf dem Bankkonto (brutto), gelesen aus SevDesk. */
+export interface Receipt {
+  id: string;
+  date: string;
+  cents: number;
+  payer: string | null;
+  purpose: string | null;
+  counted: boolean;
+}
+
+export interface SyncResult {
+  invoices: number;
+  receipts: number;
 }
 
 export interface InvoicePosition {
@@ -179,13 +196,13 @@ export interface InvoiceResult {
 }
 
 export interface InvoiceRecord {
-  id: number;
-  customerId: number;
+  id: string;
   customerName: string;
   sevdeskInvoiceId: string | null;
   invoiceNumber: string | null;
   netTotalCents: number;
-  minutes: number;
+  /** Nur bei Rechnungen bekannt, die aus dieser App stammen. */
+  minutes: number | null;
   status: string;
   createdAt: string;
 }

@@ -1705,6 +1705,46 @@ p {
   grid-column: span 2;
 }
 
+/* Einzelne Zahlungseingänge des gewählten Monats */
+.receipt-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.receipt-scroll {
+  max-height: 290px;
+  margin: 0 -12px;
+  overflow-y: auto;
+}
+
+.receipt-list .list-row {
+  padding: 9px 12px;
+}
+
+.receipt-list input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+}
+
+.receipt-list .amount {
+  font-size: 13.5px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.receipt-list .ignored .primary,
+.receipt-list .ignored .amount {
+  color: var(--text-muted);
+  font-weight: 450;
+}
+
+.receipt-hint {
+  margin-top: auto;
+  padding-top: 14px;
+}
+
 .dash-stack {
   display: flex;
   flex-direction: column;
@@ -1772,8 +1812,10 @@ p {
 @media (max-width: 1100px) {
   .dash-grid {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-auto-flow: dense;
   }
-  .dash-grid .span-2 {
+  .dash-grid .span-2,
+  .dash-grid .receipt-list {
     grid-column: span 2;
   }
   .nav-item {

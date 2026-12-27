@@ -71,6 +71,19 @@ weder die SQLite-Datei noch das Frontend — die UI sieht nur die letzten vier Z
 3. Erst nach bestätigter Antwort werden Zeiteinträge und Aufgaben in **einer** Transaktion
    als abgerechnet markiert und ein Rechnungssatz protokolliert.
 
+**Vergangene Daten in der Übersicht**
+
+Rechnungen, Konten und Kontobewegungen werden nur gelesen und lokal gespiegelt
+(`sevdesk_invoices`, `sevdesk_receipts`) — automatisch, wenn der Stand älter als
+zwölf Stunden ist, oder über „SevDesk abgleichen“.
+
+* **Umsatz** = Netto-Rechnungssummen nach Rechnungsdatum. Maßgeblich ist SevDesk;
+  Stornos zählen negativ, Mahnungen und Vorlagen gar nicht.
+* **Eingänge** = Bruttozahlungen auf dem Bankkonto nach Valutadatum. Als Einnahme zählt,
+  was in SevDesk zugeordnet ist oder eine Rechnungsnummer im Verwendungszweck nennt.
+  Die Einordnung lässt sich je Eingang ändern und übersteht den nächsten Abgleich.
+* Zahlungen, die zusätzlich in einem Offline-Konto stehen, werden nicht doppelt gezählt.
+
 **Fehlerverhalten**
 
 * 429/503 → Wiederholung mit exponentiellem Backoff, `Retry-After` wird beachtet.

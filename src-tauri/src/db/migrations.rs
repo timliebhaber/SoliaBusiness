@@ -92,6 +92,31 @@ const MIGRATIONS: &[&str] = &[
        AND NOT EXISTS (SELECT 1 FROM time_entries e
                         WHERE e.task_id = tasks.id AND e.end_time IS NULL);
     "#,
+    // 4 — Spiegel der SevDesk-Rechnungen und Zahlungseingänge
+    r#"
+    CREATE TABLE sevdesk_invoices (
+        sevdesk_id     TEXT PRIMARY KEY,
+        contact_id     TEXT,
+        contact_name   TEXT,
+        invoice_number TEXT,
+        status         TEXT    NOT NULL,
+        invoice_date   TEXT    NOT NULL,
+        net_cents      INTEGER NOT NULL
+    );
+    CREATE INDEX idx_sevdesk_invoices_date ON sevdesk_invoices(invoice_date);
+
+    CREATE TABLE sevdesk_receipts (
+        sevdesk_id   TEXT PRIMARY KEY,
+        value_date   TEXT    NOT NULL,
+        amount_cents INTEGER NOT NULL,
+        payer        TEXT,
+        purpose      TEXT,
+        -- Automatische Einordnung; user_counted hat Vorrang, wenn gesetzt.
+        auto_counted INTEGER NOT NULL CHECK (auto_counted IN (0,1)),
+        user_counted INTEGER CHECK (user_counted IN (0,1))
+    );
+    CREATE INDEX idx_sevdesk_receipts_date ON sevdesk_receipts(value_date);
+    "#,
 ];
 
 pub fn run(conn: &mut Connection) -> AppResult<()> {

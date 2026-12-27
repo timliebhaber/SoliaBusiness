@@ -3,11 +3,18 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { api } from "../lib/api";
 import { useStore } from "../lib/store";
 import { useToast } from "../lib/toast";
-import { formatCents, formatDateTime, formatDuration } from "../lib/format";
+import { formatCents, formatDate, formatDuration } from "../lib/format";
 import type { InvoiceRecord } from "../lib/types";
 import type { Route } from "../lib/routes";
 import { Badge, Button, EmptyState } from "../components/ui";
 import { IconReceipt } from "../components/icons";
+
+function StatusBadge({ status }: { status: string }) {
+  if (status === "1000") return <Badge tone="success">Bezahlt</Badge>;
+  if (status === "750") return <Badge tone="warn">Teilbezahlt</Badge>;
+  if (status === "200") return <Badge tone="accent">Offen</Badge>;
+  return <Badge>Entwurf</Badge>;
+}
 
 export function InvoicesView({ onNavigate }: { onNavigate: (route: Route) => void }) {
   const { version, customers } = useStore();
@@ -41,7 +48,7 @@ export function InvoicesView({ onNavigate }: { onNavigate: (route: Route) => voi
       <header className="content-header" data-tauri-drag-region>
         <div>
           <h1>Rechnungen</h1>
-          <div className="sub">In SevDesk angelegte Entwürfe und offene Posten</div>
+          <div className="sub">Rechnungen aus SevDesk und offene Posten</div>
         </div>
       </header>
 
@@ -96,9 +103,10 @@ export function InvoicesView({ onNavigate }: { onNavigate: (route: Route) => voi
                 <table className="table">
                   <thead>
                     <tr>
-                      <th style={{ width: 140 }}>Erstellt</th>
+                      <th style={{ width: 110 }}>Datum</th>
                       <th>Kunde</th>
                       <th style={{ width: 120 }}>Nummer</th>
+                      <th style={{ width: 100 }}>Status</th>
                       <th className="numeric" style={{ width: 88 }}>Zeit</th>
                       <th className="numeric" style={{ width: 104 }}>Netto</th>
                       <th style={{ width: 130 }} />
@@ -107,9 +115,14 @@ export function InvoicesView({ onNavigate }: { onNavigate: (route: Route) => voi
                   <tbody>
                     {records.map((record) => (
                       <tr key={record.id}>
-                        <td style={{ whiteSpace: "nowrap" }}>{formatDateTime(record.createdAt)}</td>
-                        <td className="truncate">{record.customerName}</td>
-                        <td className="mono">{record.invoiceNumber ?? "—"}</td>
+                        <td style={{ whiteSpace: "nowrap" }}>{formatDate(record.createdAt)}</td>
+                        <td className="truncate" style={{ maxWidth: 240 }} title={record.customerName}>
+                          {record.customerName}
+                        </td>
+                        <td className="mono" style={{ whiteSpace: "nowrap" }}>{record.invoiceNumber ?? "—"}</td>
+                        <td>
+                          <StatusBadge status={record.status} />
+                        </td>
                         <td className="numeric">{formatDuration(record.minutes)}</td>
                         <td className="numeric" style={{ fontWeight: 550 }}>
                           {formatCents(record.netTotalCents)}

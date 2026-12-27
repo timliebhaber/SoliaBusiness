@@ -15,6 +15,7 @@ import type {
   RunningTimer,
   SevdeskContact,
   SevdeskStatus,
+  SyncResult,
   Task,
   TaskInput,
   TaskStatus,
@@ -113,6 +114,9 @@ export const api = {
   dashboard: () => call<Dashboard>("get_dashboard"),
   customerRevenue: (customerId: number) =>
     call<MonthBucket[]>("get_customer_revenue", { customerId }),
+  syncSevdeskHistory: () => call<SyncResult>("sync_sevdesk_history"),
+  setReceiptCounted: (id: string, counted: boolean) =>
+    call<void>("set_receipt_counted", { id, counted }),
   exportCsv: (path: string, filter: TimeEntryFilter) =>
     call<number>("export_time_entries_csv", { path, filter }),
 

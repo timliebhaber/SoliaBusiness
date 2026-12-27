@@ -1,87 +1,27 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { api } from "../lib/api";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api, toSoliaBusinessError } from "../lib/api";
 import { useStore } from "../lib/store";
 import { useToast } from "../lib/toast";
-import { formatCents, formatDuration, formatWeekday, formatDate } from "../lib/format";
+import {
+  formatCents,
+  formatDate,
+  formatDateTime,
+  formatDuration,
+  formatWeekday,
+} from "../lib/format";
+import { syncSevdesk, syncIsDue } from "../lib/sevdeskSync";
 import type { Dashboard } from "../lib/types";
 import type { Route } from "../lib/routes";
 import { Badge, Button, EmptyState, Notice } from "../components/ui";
-import { IconChevron, IconInbox, IconInfo } from "../components/icons";
+import { Bars, CardHead, monthDate } from "../components/Bars";
+import { ReceiptCards } from "../components/ReceiptCards";
+import { IconInbox, IconInfo } from "../components/icons";
 
 const METER_TONES = ["green", "", "pink", "orange"] as const;
 
 function shortDay(isoDate: string): string {
   const date = new Date(`${isoDate}T12:00:00`);
   return date.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" });
-}
-
-function CardHead({
-  title,
-  action,
-  onAction,
-  children,
-}: {
-  title: string;
-  action?: string;
-  onAction?: () => void;
-  children?: ReactNode;
-}) {
-  return (
-    <div className="card-head">
-      <div className="card-title">{title}</div>
-      {children}
-      <span className="spacer" />
-      {onAction ? (
-        <button className="icon-round" title={action} aria-label={action} onClick={onAction}>
-          <IconChevron />
-        </button>
-      ) : null}
-    </div>
-  );
-}
-
-type BarItem = { key: string; label: string; value: number; tip: ReactNode };
-
-/** Schraffierte Säulen; die letzte bzw. die überfahrene Säule ist hervorgehoben. */
-function Bars({ items, minMax = 1 }: { items: BarItem[]; minMax?: number }) {
-  const [hover, setHover] = useState<number | null>(null);
-  const max = Math.max(minMax, ...items.map((d) => d.value));
-  const active = hover ?? items.length - 1;
-  const item = items[active];
-  const plotHeight = 180;
-  const barHeight = (value: number) =>
-    value <= 0 ? 3 : Math.max(8, (value / max) * plotHeight);
-
-  return (
-    <div className="bars" onMouseLeave={() => setHover(null)}>
-      {items.map((d, index) => (
-        <div
-          key={d.key}
-          className={`bar-col ${index === active ? "active" : ""}`}
-          onMouseEnter={() => setHover(index)}
-        >
-          <div className={`bar ${d.value <= 0 ? "zero" : ""}`} style={{ height: barHeight(d.value) }} />
-          <span className="bar-label">{d.label}</span>
-        </div>
-      ))}
-      {item ? (
-        <div
-          className="chart-tip"
-          style={{
-            left: `${Math.min(84, Math.max(16, ((active + 0.5) / items.length) * 100))}%`,
-            top: Math.max(26, 220 - 30 - barHeight(item.value) - 22),
-          }}
-        >
-          {item.tip}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function monthDate(month: string): Date {
-  const [year = 1970, mon = 1] = month.split("-").map(Number);
-  return new Date(year, mon - 1, 1, 12);
 }
 
 function MonthBars({ data }: { data: Dashboard["last12Months"] }) {
@@ -165,10 +105,11 @@ function Insight({ data }: { data: Dashboard["last14Days"] }) {
 }
 
 export function DashboardView({ onNavigate }: { onNavigate: (route: Route) => void }) {
-  const { version } = useStore();
+  const { version, refresh } = useStore();
   const toast = useToast();
   const [data, setData] = useState<Dashboard | null>(null);
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -186,6 +127,36 @@ export function DashboardView({ onNavigate }: { onNavigate: (route: Route) => vo
       cancelled = true;
     };
   }, [version, toast]);
+
+  const sync = useCallback(
+    async (automatic: boolean) => {
+      setSyncing(true);
+      try {
+        const result = await syncSevdesk();
+        refresh();
+        if (!automatic) {
+          toast.success(
+            "SevDesk abgeglichen",
+            `${result.invoices} Rechnungen und ${result.receipts} Eingänge gelesen.`,
+          );
+        }
+      } catch (error) {
+        // Ohne hinterlegten API-Key soll der automatische Abgleich nicht stören.
+        if (!automatic || toSoliaBusinessError(error).kind !== "keychain") {
+          toast.error(error, "SevDesk-Abgleich fehlgeschlagen");
+        }
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [refresh, toast],
+  );
+
+  const loaded = data !== null;
+  const lastSync = data?.lastSevdeskSync ?? null;
+  useEffect(() => {
+    if (loaded && syncIsDue(lastSync)) void sync(true);
+  }, [loaded, lastSync, sync]);
 
   const days = useMemo(() => {
     if (!data) return null;
@@ -225,9 +196,15 @@ export function DashboardView({ onNavigate }: { onNavigate: (route: Route) => vo
       <header className="content-header" data-tauri-drag-region>
         <div>
           <h1>Übersicht</h1>
-          <div className="sub">{today}</div>
+          <div className="sub">
+            {today}
+            {lastSync ? ` · SevDesk-Stand ${formatDateTime(lastSync)}` : ""}
+          </div>
         </div>
         <div className="header-actions">
+          <Button disabled={syncing} onClick={() => void sync(false)}>
+            {syncing ? "Gleicht ab …" : "SevDesk abgleichen"}
+          </Button>
           <Button onClick={() => onNavigate({ name: "time" })}>Zeiten ansehen</Button>
           <Button variant="primary" onClick={() => onNavigate({ name: "customers" })}>
             Zu den Kunden
@@ -327,6 +304,8 @@ export function DashboardView({ onNavigate }: { onNavigate: (route: Route) => vo
                   </div>
                 )}
               </div>
+
+              <ReceiptCards receipts={data.receipts} synced={lastSync !== null} />
 
               {/* Überfällig */}
               <div className="card">

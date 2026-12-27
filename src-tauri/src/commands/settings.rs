@@ -48,7 +48,7 @@ impl Default for AppSettings {
     }
 }
 
-fn get_raw(conn: &Connection, key: &str) -> AppResult<Option<String>> {
+pub fn get_raw(conn: &Connection, key: &str) -> AppResult<Option<String>> {
     Ok(conn
         .query_row("SELECT value FROM settings WHERE key = ?1", params![key], |r| {
             r.get::<_, String>(0)
