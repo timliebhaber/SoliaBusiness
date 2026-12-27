@@ -1274,6 +1274,20 @@ p {
   transition: width 360ms var(--ease);
 }
 
+/* Füllung ohne Mindestbreite, damit auch kleine Anteile stimmen */
+.meter.exact > span {
+  min-width: 0;
+}
+
+.meter-caption {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
 .meter.green {
   --meter-color: var(--success);
 }

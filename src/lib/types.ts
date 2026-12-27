@@ -108,12 +108,17 @@ export interface MonthBucket {
   month: string;
   cents: number;
   invoices: number;
+  /** Zahlungen zu Rechnungen, die der Abgleich nicht kennt; in `cents` enthalten. */
+  legacyPayments: number;
 }
 
 export interface CustomerBucket {
   customerId: number;
   customerName: string;
+  /** Unabgerechnete Minuten. */
   minutes: number;
+  /** Alle erfassten Minuten, abgerechnete eingeschlossen. */
+  totalMinutes: number;
   cents: number;
 }
 
@@ -148,6 +153,8 @@ export interface Receipt {
   id: string;
   date: string;
   cents: number;
+  /** `cents` ohne Umsatzsteuer. */
+  netCents: number;
   payer: string | null;
   purpose: string | null;
   counted: boolean;

@@ -32,10 +32,11 @@ pub fn get_dashboard(state: State<'_, AppState>) -> AppResult<Dashboard> {
     // wäre schlicht falsch.
     let mut stmt = conn.prepare(
         "SELECT c.id, c.name, c.hourly_rate_cents,
-                COALESCE(SUM(e.duration_minutes),0) AS minutes
+                COALESCE(SUM(CASE WHEN e.invoiced = 0 THEN e.duration_minutes END),0) AS minutes,
+                COALESCE(SUM(e.duration_minutes),0) AS total_minutes
            FROM time_entries e
            JOIN customers c ON c.id = e.customer_id
-          WHERE e.end_time IS NOT NULL AND e.invoiced = 0
+          WHERE e.end_time IS NOT NULL
           GROUP BY c.id
          HAVING minutes > 0
           ORDER BY minutes DESC",
@@ -46,6 +47,7 @@ pub fn get_dashboard(state: State<'_, AppState>) -> AppResult<Dashboard> {
             r.get::<_, String>(1)?,
             r.get::<_, Option<i64>>(2)?,
             r.get::<_, i64>(3)?,
+            r.get::<_, i64>(4)?,
         ))
     })?;
 
@@ -55,7 +57,7 @@ pub fn get_dashboard(state: State<'_, AppState>) -> AppResult<Dashboard> {
     let mut unbilled_minutes_without_rate = 0i64;
     let mut by_customer_unbilled = Vec::new();
     for row in rows {
-        let (id, name, rate, minutes) = row?;
+        let (id, name, rate, minutes, total_minutes) = row?;
         unbilled_minutes += minutes;
         let cents = match rate {
             Some(_) => {
@@ -72,6 +74,7 @@ pub fn get_dashboard(state: State<'_, AppState>) -> AppResult<Dashboard> {
             customer_id: id,
             customer_name: name,
             minutes,
+            total_minutes,
             cents,
         });
     }
@@ -169,7 +172,9 @@ pub fn get_dashboard(state: State<'_, AppState>) -> AppResult<Dashboard> {
 
 /// Netto-Rechnungssummen der letzten zwölf Monate, lückenlos — wahlweise für
 /// alle Kunden oder nur für einen. Maßgeblich ist der Stand aus SevDesk; lokale
-/// Rechnungen zählen nur, solange der Abgleich sie noch nicht kennt.
+/// Rechnungen zählen nur, solange der Abgleich sie noch nicht kennt. In der
+/// Gesamtsicht kommen Zahlungen zu älteren, dort fehlenden Rechnungen hinzu;
+/// einem Kunden lassen sie sich nicht verlässlich zuordnen.
 fn month_buckets(
     conn: &Connection,
     customer_id: Option<i64>,
@@ -212,14 +217,25 @@ fn month_buckets(
         found.insert(m, (cents, count));
     }
 
+    let mut legacy: HashMap<String, (i64, i64)> = HashMap::new();
+    if customer_id.is_none() {
+        for (month, cents) in crate::commands::income::legacy_revenue(conn)? {
+            let entry = legacy.entry(month).or_insert((0, 0));
+            entry.0 += cents;
+            entry.1 += 1;
+        }
+    }
+
     Ok(months
         .into_iter()
         .map(|month| {
             let (cents, invoices) = found.get(&month).copied().unwrap_or((0, 0));
+            let (legacy_cents, legacy_payments) = legacy.get(&month).copied().unwrap_or((0, 0));
             MonthBucket {
                 month,
-                cents,
+                cents: cents + legacy_cents,
                 invoices,
+                legacy_payments,
             }
         })
         .collect())

@@ -78,8 +78,11 @@ Rechnungen, Konten und Kontobewegungen werden nur gelesen und lokal gespiegelt
 zwölf Stunden ist, oder über „SevDesk abgleichen“.
 
 * **Umsatz** = Netto-Rechnungssummen nach Rechnungsdatum. Maßgeblich ist SevDesk;
-  Stornos zählen negativ, Mahnungen und Vorlagen gar nicht.
-* **Eingänge** = Bruttozahlungen auf dem Bankkonto nach Valutadatum. Als Einnahme zählt,
+  Stornos zählen negativ, Mahnungen und Vorlagen gar nicht. Zahlungen zu älteren
+  Rechnungen, die in SevDesk fehlen, zählen netto im Zahlungsmonat mit (nur in der
+  Gesamtsicht, nicht pro Kunde).
+* **Eingänge** = Zahlungen auf dem Bankkonto nach Valutadatum, Summen netto (19 % USt.
+  herausgerechnet), Einzelbeträge brutto wie auf dem Kontoauszug. Als Einnahme zählt,
   was in SevDesk zugeordnet ist oder eine Rechnungsnummer im Verwendungszweck nennt.
   Die Einordnung lässt sich je Eingang ändern und übersteht den nächsten Abgleich.
 * Zahlungen, die zusätzlich in einem Offline-Konto stehen, werden nicht doppelt gezählt.

@@ -19,6 +19,13 @@ import { IconInbox, IconInfo } from "../components/icons";
 
 const METER_TONES = ["green", "", "pink", "orange"] as const;
 
+/** Ganze Prozent, ohne angebrochene Anteile auf 0 % oder 100 % zu runden. */
+function formatShare(share: number): string {
+  if (share > 0 && share < 1) return "< 1 %";
+  if (share > 99 && share < 100) return "> 99 %";
+  return `${Math.round(share)} %`;
+}
+
 function shortDay(isoDate: string): string {
   const date = new Date(`${isoDate}T12:00:00`);
   return date.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" });
@@ -37,6 +44,9 @@ function MonthBars({ data }: { data: Dashboard["last12Months"] }) {
           <span className="sep">|</span>
           {date.toLocaleDateString("de-DE", { month: "long", year: "numeric" })}
           {m.invoices > 0 ? ` · ${m.invoices} ${m.invoices === 1 ? "Rechnung" : "Rechnungen"}` : ""}
+          {m.legacyPayments > 0
+            ? ` · ${m.legacyPayments} ${m.legacyPayments === 1 ? "ältere Zahlung" : "ältere Zahlungen"}`
+            : ""}
         </>
       ),
     };
@@ -175,13 +185,10 @@ export function DashboardView({ onNavigate }: { onNavigate: (route: Route) => vo
 
   const revenue = useMemo(() => {
     const months = data?.last12Months ?? [];
-    const year = String(new Date().getFullYear());
     return {
       thisMonth: months.at(-1)?.cents ?? 0,
       lastMonth: months.at(-2)?.cents ?? 0,
-      thisYear: months
-        .filter((m) => m.month.startsWith(`${year}-`))
-        .reduce((sum, m) => sum + m.cents, 0),
+      total: months.reduce((sum, m) => sum + m.cents, 0),
     };
   }, [data]);
 
@@ -246,8 +253,8 @@ export function DashboardView({ onNavigate }: { onNavigate: (route: Route) => vo
                     <div className="value">{formatCents(revenue.lastMonth)}</div>
                   </div>
                   <div className="kpi">
-                    <div className="label">Dieses Jahr</div>
-                    <div className="value">{formatCents(revenue.thisYear)}</div>
+                    <div className="label">Letzte 12 Monate</div>
+                    <div className="value">{formatCents(revenue.total)}</div>
                   </div>
                 </div>
                 <MonthBars data={data.last12Months} />
@@ -270,10 +277,10 @@ export function DashboardView({ onNavigate }: { onNavigate: (route: Route) => vo
                 ) : (
                   <div className="stack" style={{ gap: 18 }}>
                     {data.byCustomerUnbilled.slice(0, 4).map((bucket, index) => {
+                      // Ganzer Balken = gesamte Zeit des Kunden, Füllung = davon abgerechnet.
+                      const billed = bucket.totalMinutes - bucket.minutes;
                       const share =
-                        data.unbilledMinutes > 0
-                          ? (bucket.minutes / data.unbilledMinutes) * 100
-                          : 0;
+                        bucket.totalMinutes > 0 ? (billed / bucket.totalMinutes) * 100 : 0;
                       return (
                         <button
                           key={bucket.customerId}
@@ -295,8 +302,16 @@ export function DashboardView({ onNavigate }: { onNavigate: (route: Route) => vo
                                 : formatDuration(bucket.minutes)}
                             </span>
                           </div>
-                          <div className={`meter ${METER_TONES[index % METER_TONES.length]}`}>
+                          <div
+                            className={`meter exact ${METER_TONES[index % METER_TONES.length]}`}
+                          >
                             <span style={{ width: `${share}%` }} />
+                          </div>
+                          <div className="meter-caption">
+                            <span>{formatShare(share)} abgerechnet</span>
+                            <span>
+                              {formatDuration(billed)} von {formatDuration(bucket.totalMinutes)}
+                            </span>
                           </div>
                         </button>
                       );

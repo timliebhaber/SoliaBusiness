@@ -11,6 +11,11 @@ use tauri::State;
 
 const LAST_SYNC_KEY: &str = "sevdesk.last_history_sync";
 
+/// Alle bisherigen Einnahmen enthalten 19 % Umsatzsteuer. Bewusst nicht der
+/// Satz aus den Einstellungen: der gilt für neue Rechnungen und dürfte
+/// vergangene Eingänge nicht rückwirkend verändern.
+const RECEIPT_TAX_RATE: f64 = 0.19;
+
 struct InvoiceRow {
     id: String,
     contact_id: Option<String>,
@@ -40,6 +45,24 @@ fn cents(value: &Value, key: &str) -> Option<i64> {
 /// der Datumsteil ist also bereits der richtige Tag.
 fn day(value: &Value, key: &str) -> Option<String> {
     sv(value, key)?.get(..10).map(str::to_string)
+}
+
+fn net_of(gross_cents: i64) -> i64 {
+    (gross_cents as f64 / (1.0 + RECEIPT_TAX_RATE)).round() as i64
+}
+
+fn digit_runs(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_ascii_digit()).filter(|run| !run.is_empty())
+}
+
+/// Früheres Nummernschema „RE-2606001“: Jahr, Monat und dreistellige laufende
+/// Nummer. Das heutige Schema („RE-26061“) füllt nie mit Nullen auf.
+fn has_old_number(purpose: &str) -> bool {
+    digit_runs(purpose).any(|run| {
+        run.len() >= 7
+            && run.as_bytes()[4] == b'0'
+            && matches!(run[2..4].parse::<u32>(), Ok(1..=12))
+    })
 }
 
 fn max_digit_run(text: &str) -> usize {
@@ -195,12 +218,48 @@ pub fn list_receipts(conn: &Connection) -> AppResult<Vec<Receipt>> {
             id: r.get(0)?,
             date: r.get(1)?,
             cents: r.get(2)?,
+            net_cents: net_of(r.get(2)?),
             payer: r.get(3)?,
             purpose: r.get(4)?,
             counted: r.get(5)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Nettoumsatz aus der Zeit, bevor Rechnungen in SevDesk geschrieben wurden:
+/// Eingänge, deren Rechnung der Abgleich nicht kennt, als (Zahlungsmonat, Cent).
+/// Erkannt am Zahlungsdatum vor der ersten Rechnung oder am alten Nummernschema.
+/// Andere unbekannte Nummern (Zahlendreher, Doppelzahlung) sind kein Umsatz.
+pub fn legacy_revenue(conn: &Connection) -> AppResult<Vec<(String, i64)>> {
+    let first: Option<String> =
+        conn.query_row("SELECT MIN(invoice_date) FROM sevdesk_invoices", [], |r| r.get(0))?;
+    let Some(first) = first else {
+        return Ok(Vec::new());
+    };
+    let mut stmt = conn.prepare(
+        "SELECT invoice_number FROM sevdesk_invoices WHERE invoice_number IS NOT NULL
+         UNION SELECT invoice_number FROM invoices WHERE invoice_number IS NOT NULL",
+    )?;
+    let known = stmt
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?
+        .iter()
+        .map(|number| number.chars().filter(char::is_ascii_digit).collect::<String>())
+        .filter(|digits| digits.len() >= 4)
+        .collect::<Vec<_>>();
+
+    Ok(list_receipts(conn)?
+        .into_iter()
+        .filter(|receipt| {
+            let purpose = receipt.purpose.as_deref().unwrap_or("");
+            // Banken hängen Text teils ohne Leerzeichen an die Nummer an.
+            let is_known = digit_runs(purpose)
+                .any(|run| known.iter().any(|number| run.starts_with(number.as_str())));
+            receipt.counted && !is_known && (receipt.date < first || has_old_number(purpose))
+        })
+        .map(|receipt| (receipt.date[..7].to_string(), receipt.net_cents))
+        .collect())
 }
 
 /// Holt alle Rechnungen und Zahlungseingänge aus SevDesk. Nur lesend.
@@ -297,6 +356,44 @@ mod tests {
         assert!(parse_invoice(&inv("MA", "200")).is_none());
         assert!(parse_invoice(&inv("WKR", "100")).is_none());
         assert!(parse_invoice(&inv("RE", "50")).is_none());
+    }
+
+    #[test]
+    fn alte_zahlungen_zaehlen_als_umsatz_aber_zahlendreher_nicht() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&mut conn).unwrap();
+        let invoice = InvoiceRow {
+            id: "1".into(),
+            contact_id: None,
+            contact_name: None,
+            number: Some("RE-26073".into()),
+            status: "1000".into(),
+            date: "2026-07-28".into(),
+            net_cents: 35_000,
+        };
+        let row = |id: &str, date: &str, purpose: &str, counted: bool| ReceiptRow {
+            id: id.into(),
+            date: date.into(),
+            cents: 11_900,
+            payer: None,
+            purpose: Some(purpose.into()),
+            counted,
+        };
+        store(
+            &mut conn,
+            &[invoice],
+            &[
+                row("a", "2026-05-14", "RE-2605002", true),
+                row("b", "2026-05-15", "Fehlüberweisung", false),
+                row("c", "2026-07-31", "RE 26073", true),
+                row("d", "2026-08-19", "Rechnungsnr.: RE-2606001", true),
+                row("e", "2026-09-03", "RE-26901", true),
+            ],
+        )
+        .unwrap();
+        let mut got = legacy_revenue(&conn).unwrap();
+        got.sort();
+        assert_eq!(got, [("2026-05".to_string(), 10_000), ("2026-08".to_string(), 10_000)]);
     }
 
     #[test]

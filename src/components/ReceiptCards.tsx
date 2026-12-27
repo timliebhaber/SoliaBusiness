@@ -15,7 +15,7 @@ function longMonth(month: string): string {
   return monthDate(month).toLocaleDateString("de-DE", { month: "long", year: "numeric" });
 }
 
-/** Zahlungseingänge je Monat und die einzelnen Eingänge des gewählten Monats. */
+/** Zahlungseingänge je Monat (netto, vergleichbar mit dem Umsatz) und die einzelnen Eingänge des gewählten Monats. */
 export function ReceiptCards({ receipts, synced }: { receipts: Receipt[]; synced: boolean }) {
   const { refresh } = useStore();
   const toast = useToast();
@@ -35,7 +35,7 @@ export function ReceiptCards({ receipts, synced }: { receipts: Receipt[]; synced
       if (!receipt.counted) continue;
       const key = receipt.date.slice(0, 7);
       const entry = map.get(key) ?? { cents: 0, count: 0 };
-      map.set(key, { cents: entry.cents + receipt.cents, count: entry.count + 1 });
+      map.set(key, { cents: entry.cents + receipt.netCents, count: entry.count + 1 });
     }
     return map;
   }, [receipts]);
@@ -122,7 +122,7 @@ export function ReceiptCards({ receipts, synced }: { receipts: Receipt[]; synced
                   value: amount(m),
                   tip: (
                     <>
-                      <strong>{formatCents(amount(m))}</strong> brutto
+                      <strong>{formatCents(amount(m))}</strong> netto
                       <span className="sep">|</span>
                       {longMonth(m)}
                       {count > 0 ? ` · ${count} ${count === 1 ? "Eingang" : "Eingänge"}` : ""}
@@ -138,7 +138,7 @@ export function ReceiptCards({ receipts, synced }: { receipts: Receipt[]; synced
       <div className="card receipt-list">
         <CardHead title={longMonth(month)}>
           <span className="spacer" />
-          <span className="delta">{formatCents(amount(month))}</span>
+          <span className="delta">{formatCents(amount(month))} netto</span>
         </CardHead>
         {inMonth.length === 0 ? (
           <div className="muted-text">Keine Eingänge in diesem Monat.</div>
@@ -169,7 +169,8 @@ export function ReceiptCards({ receipts, synced }: { receipts: Receipt[]; synced
           </div>
         )}
         <div className="muted-text receipt-hint">
-          Bruttobeträge vom Bankkonto. Nur Eingänge mit Häkchen zählen als Einnahme.
+          Einzelbeträge brutto wie auf dem Kontoauszug, Summen netto ohne 19 % USt. Nur Eingänge
+          mit Häkchen zählen als Einnahme.
         </div>
       </div>
     </>

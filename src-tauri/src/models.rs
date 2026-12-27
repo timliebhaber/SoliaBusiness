@@ -179,6 +179,8 @@ pub struct MonthBucket {
     pub month: String,
     pub cents: i64,
     pub invoices: i64,
+    /// Zahlungen zu Rechnungen, die der Abgleich nicht kennt; in `cents` enthalten.
+    pub legacy_payments: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -186,7 +188,10 @@ pub struct MonthBucket {
 pub struct CustomerBucket {
     pub customer_id: i64,
     pub customer_name: String,
+    /// Unabgerechnete Minuten.
     pub minutes: i64,
+    /// Alle erfassten Minuten, abgerechnete eingeschlossen.
+    pub total_minutes: i64,
     pub cents: i64,
 }
 
@@ -230,6 +235,8 @@ pub struct Receipt {
     pub id: String,
     pub date: String,
     pub cents: i64,
+    /// `cents` ohne Umsatzsteuer.
+    pub net_cents: i64,
     pub payer: Option<String>,
     pub purpose: Option<String>,
     /// Zählt als Einnahme — sonst z. B. Erstattung oder Privatüberweisung.
